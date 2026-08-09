@@ -1,0 +1,83 @@
+import { EventEmitter } from 'events';
+import type { UsageEntry } from './usage/types.js';
+
+/**
+ * Structured events emitted by the agent loop so observers (e.g. the web UI)
+ * can watch the workflow live — every loop iteration, tool call, and reply.
+ * This is separate from the console.logs in agent.ts, which stay for the
+ * terminal demo. All events carry the originating session + channel + timestamp.
+ */
+export interface BaseEvent {
+  sessionKey: string;
+  channel: string;
+  /** Active virtual-company role id for this turn, if any. */
+  roleId?: string;
+  ts: number;
+}
+
+export type AgentEvent =
+  | (BaseEvent & { type: 'turn:start'; text: string })
+  | (BaseEvent & {
+      type: 'llm:response';
+      iteration: number;
+      content?: string;
+      toolCalls?: { name: string; args: Record<string, unknown> }[];
+    })
+  | (BaseEvent & { type: 'tool:call'; iteration: number; name: string; args: Record<string, unknown> })
+  | (BaseEvent & { type: 'tool:result'; iteration: number; name: string; result: string })
+  | (BaseEvent & { type: 'turn:end'; finalText: string; iterations: number })
+  // Sub-harness (coding agent) dispatch — streamed so the UI can render a
+  // delegated coding task's progress live, separate from the orchestrator loop.
+  | (BaseEvent & { type: 'dispatch:start'; taskId: string; agent: string; task: string; cwd: string })
+  | (BaseEvent & { type: 'dispatch:event'; taskId: string; kind: string; text: string })
+  | (BaseEvent & {
+      type: 'dispatch:end';
+      taskId: string;
+      summary: string;
+      costUSD?: number;
+      isError: boolean;
+      exitCode: number;
+    })
+  // Inter-role delegation — one role hands a subtask to another member; the
+  // delegate runs its own turn (separate sessionKey) and the result returns to
+  // the caller. Bracketed by these so the caller's UI can render a sub-panel.
+  // `roleId` (BaseEvent) is the *delegating* role; `toRoleId` is the delegate.
+  | (BaseEvent & { type: 'delegate:start'; taskId: string; toRoleId: string; toRoleName: string; task: string })
+  | (BaseEvent & { type: 'delegate:event'; taskId: string; kind: string; text: string })
+  | (BaseEvent & { type: 'delegate:end'; taskId: string; toRoleId: string; result: string; isError: boolean })
+  // Room channels — a shared meeting room where several roles discuss a topic.
+  // Every utterance (user or role) is fanned out as room:message; a "round"
+  // (moderator picks speakers → each speaks once) is bracketed by round events.
+  // sessionKey is `room:<roomId>`; per-speaker turns run on `room:<id>::<roleId>`
+  // sub-sessions and emit the usual turn:*/tool:* events there.
+  | (BaseEvent & { type: 'room:message'; roomId: string; speaker: string; speakerName?: string; text: string })
+  | (BaseEvent & { type: 'room:round:start'; roomId: string; speakers: string[] })
+  | (BaseEvent & { type: 'room:round:end'; roomId: string; speakers: string[] })
+  // Cost/budget metering — so the dashboard updates spend live and warns on caps.
+  | (BaseEvent & { type: 'cost:update'; entry: UsageEntry })
+  | (BaseEvent & {
+      type: 'budget:alert';
+      budgetId: string;
+      scope: string;
+      match?: string;
+      usedUSD: number;
+      limitUSD: number;
+    });
+
+const EVENT = 'event';
+
+class AgentBus extends EventEmitter {
+  emitEvent(event: AgentEvent) {
+    this.emit(EVENT, event);
+  }
+
+  onEvent(listener: (event: AgentEvent) => void) {
+    this.on(EVENT, listener);
+    return () => this.off(EVENT, listener);
+  }
+}
+
+/** Global singleton — channel-agnostic, so the UI sees every channel's activity. */
+export const bus = new AgentBus();
+// The bus can have many WebSocket subscribers; lift the default cap.
+bus.setMaxListeners(0);
