@@ -401,6 +401,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
                 inputTokens: response.usage.prompt_tokens,
                 outputTokens: response.usage.completion_tokens,
                 cachedInputTokens: response.usage.prompt_tokens_details?.cached_tokens,
+                upstream: (response as unknown as { provider?: string }).provider,
                 costUSD: resolveLlmCost(pricing, model, response.usage),
               },
               { channel: channelName },

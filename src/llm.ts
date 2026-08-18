@@ -10,6 +10,25 @@ const openai = new OpenAI({
   ...(config.openaiBaseUrl ? { baseURL: config.openaiBaseUrl } : {}),
 });
 
+/**
+ * OpenRouter-only routing controls, merged into the request body.
+ *
+ * Not a micro-optimisation: OpenRouter silently picks an upstream per request, and the
+ * same model on different upstreams is measurably different money. On
+ * minimax/minimax-m3 the same 1440x900 image costs 719 prompt tokens on DeepInfra and
+ * 1,895 on Together — and Together never caches the image, so replaying it across a
+ * turn's iterations re-bills it in full every time (4 identical sends: $0.00042 vs
+ * $0.00223). Leaving this unset means the bill moves for reasons nothing in this repo
+ * can explain.
+ *
+ * The field is non-standard, hence the cast at each call site.
+ */
+function routing(): Record<string, unknown> {
+  if (!config.openaiBaseUrl.includes('openrouter')) return {};
+  if (config.openrouterProviderOnly.length === 0) return {};
+  return { provider: { only: config.openrouterProviderOnly } };
+}
+
 /** The error-shaped body an OpenAI-compatible gateway can return alongside HTTP 200. */
 interface MaybeErrorBody {
   error?: { message?: string; code?: string | number; metadata?: unknown };
@@ -50,7 +69,8 @@ export async function complete(
     messages,
     tools: tools.length > 0 ? tools : undefined,
     tool_choice: tools.length > 0 ? 'auto' : undefined,
-  });
+    ...routing(),
+  } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming);
   return ensureUsable(res);
 }
 
@@ -81,7 +101,8 @@ export async function completeStreaming(
     tool_choice: tools.length > 0 ? 'auto' : undefined,
     stream: true,
     stream_options: { include_usage: true },
-  });
+    ...routing(),
+  } as OpenAI.Chat.ChatCompletionCreateParamsStreaming);
 
   const slots: OpenAI.Chat.ChatCompletionMessageToolCall[] = [];
   let content = '';

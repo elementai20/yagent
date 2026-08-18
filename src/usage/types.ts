@@ -27,6 +27,17 @@ export interface UsageEntry {
    * ledger immediately instead of being guessed at.
    */
   cachedInputTokens?: number;
+  /**
+   * Which upstream actually served the call, when the gateway says so (OpenRouter
+   * returns it as `provider` on the response).
+   *
+   * Recorded because it is not cosmetic: the same model on different upstreams is
+   * measurably different money. minimax/minimax-m3 with one 1440x900 image — DeepInfra
+   * 719 prompt tokens, Together 1,895, and Together never caches the image so replaying
+   * it across a turn re-bills it in full. Without this field, a bill that moved 2.6x
+   * overnight has no explanation anywhere in the ledger.
+   */
+  upstream?: string;
   costUSD: number;
 }
 

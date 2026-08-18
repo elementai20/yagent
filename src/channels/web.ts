@@ -20,21 +20,24 @@ import { listRooms, loadRoom, createRoom, deleteRoom, addParticipant, removePart
 import { listReports, loadReport } from '../geo/store.js';
 import { runGeoDiagnosis, GeoBudgetError } from '../geo/runner.js';
 import { isVoiceConfigured, transcribe } from '../voice.js';
+import { isVisionConfigured, describeImage } from '../vision.js';
 import type { Channel, MessageHandler } from './types.js';
 import type { ToolRegistry } from '../tools/types.js';
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // Whisper's per-request limit
+// Images are downscaled client-side before upload; this only catches a client that didn't.
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 
 /** Collect a request body into a Buffer, rejecting bodies over the cap. */
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
+function readBody(req: http.IncomingMessage, cap = MAX_AUDIO_BYTES): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > MAX_AUDIO_BYTES) {
-        reject(new Error('audio too large'));
+      if (size > cap) {
+        reject(new Error(`body too large (cap ${Math.round(cap / 1024 / 1024)}MB)`));
         req.destroy();
         return;
       }
@@ -128,6 +131,36 @@ async function handleApi(
     setCors(res);
     res.writeHead(204);
     res.end();
+    return true;
+  }
+
+  // Image → text, so a pasted screenshot can enter the loop without the whole
+  // pipeline becoming multimodal. Mirrors /api/transcribe: convert at the door,
+  // hand the loop a string. `hint` is the message the user was already typing.
+  if (pathname === '/api/describe' && req.method === 'POST') {
+    if (!isVisionConfigured()) {
+      sendJson(res, 503, { error: 'vision not configured (set VISION_MODEL to an image-capable model)' });
+      return true;
+    }
+    try {
+      const body = await readBody(req, MAX_IMAGE_BYTES);
+      const text = await describeImage({
+        image: body,
+        mime: req.headers['content-type'] ?? 'image/png',
+        hint: url.searchParams.get('hint') ?? undefined,
+        sessionKey: url.searchParams.get('sessionKey') ?? 'web',
+        channelName: 'web',
+      });
+      sendJson(res, 200, { text });
+    } catch (err) {
+      // Separate "your image was unusable" from "the model call failed". Folding both
+      // into 400 sent me hunting for a bug in the request when the real problem was one
+      // flaky upstream response — the same mistake this repo already avoids in
+      // resolveInProjects, for the same reason.
+      const msg = err instanceof Error ? err.message : String(err);
+      const badInput = msg.includes('too large');
+      sendJson(res, badInput ? 413 : 502, { error: msg });
+    }
     return true;
   }
 

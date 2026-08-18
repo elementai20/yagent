@@ -141,6 +141,7 @@ export async function triageTask(opts: {
           inputTokens: res.usage.prompt_tokens,
           outputTokens: res.usage.completion_tokens,
           cachedInputTokens: res.usage.prompt_tokens_details?.cached_tokens,
+          upstream: (res as unknown as { provider?: string }).provider,
           costUSD: resolveLlmCost(pricing, model, res.usage),
         },
         { channel: opts.channelName },

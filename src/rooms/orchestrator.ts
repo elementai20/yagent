@@ -72,6 +72,7 @@ async function pickSpeakers(room: Room, roles: Role[], userText: string): Promis
         inputTokens: res.usage.prompt_tokens,
         outputTokens: res.usage.completion_tokens,
         cachedInputTokens: res.usage.prompt_tokens_details?.cached_tokens,
+        upstream: (res as unknown as { provider?: string }).provider,
         costUSD: resolveLlmCost(pricing, config.model, res.usage),
       },
       { channel: 'web' },

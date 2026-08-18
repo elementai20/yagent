@@ -30,10 +30,31 @@ export const config = {
   // HTTP 200 with an error body; see ensureUsable() in llm.ts for that one.
   llmMaxRetries: Number(process.env.LLM_MAX_RETRIES ?? 2),
 
+  // --- OpenRouter upstream routing ---
+  // OpenRouter picks which upstream serves each request, and they are NOT equivalent.
+  // Measured on minimax/minimax-m3 with one 1440x900 image (2026-08):
+  //   DeepInfra  719 prompt tokens, $0.000104, image re-sends hit the cache (cached 128 → 640)
+  //   CoreWeave  719 prompt tokens, $0.000181
+  //   Novita   1,882 prompt tokens, $0.000546
+  //   Together 1,895 prompt tokens, $0.000557, image NEVER cached — 4 identical sends cost 5.3x DeepInfra
+  // Same image, same model: a 2.6x token spread and a coin-flip on whether images
+  // are cached across the loop's history replay. Comma-separated, e.g. "DeepInfra".
+  // Empty = let OpenRouter choose (and accept the variance). Ignored for non-OpenRouter endpoints.
+  openrouterProviderOnly: (process.env.OPENROUTER_PROVIDER_ONLY ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+
   // Stream the orchestrator's replies so the UI renders text as it is produced.
   // Only the agent loop streams; triage / compaction / the room moderator are small
   // JSON calls where streaming buys nothing. false = the old blocking behaviour.
   enableStreaming: process.env.ENABLE_STREAMING !== 'false',
+
+  // --- Vision ---
+  // Model used to turn a pasted image into text before it enters the loop (src/vision.ts).
+  // Must accept image input — OPENAI_MODEL usually does not: minimax-m2.5 and m2.7 are
+  // text-only, m3 takes image+video. Empty = the paste-an-image feature self-disables.
+  visionModel: process.env.VISION_MODEL ?? '',
 
   // --- Agent loop limits ---
   // Default ceiling on tool-calling iterations per turn. This is only the *default*:
