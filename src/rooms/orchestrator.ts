@@ -3,7 +3,7 @@ import { loadRoles } from '../roles/loader.js';
 import { runTurn } from '../agent.js';
 import { withSessionLock } from '../session.js';
 import { bus } from '../events.js';
-import { recordUsage, loadBilling, computeLlmCost } from '../usage/index.js';
+import { recordUsage, loadBilling, resolveLlmCost } from '../usage/index.js';
 import { config } from '../config.js';
 import type { ToolRegistry } from '../tools/types.js';
 import type { Role } from '../roles/types.js';
@@ -71,7 +71,8 @@ async function pickSpeakers(room: Room, roles: Role[], userText: string): Promis
         model: config.model,
         inputTokens: res.usage.prompt_tokens,
         outputTokens: res.usage.completion_tokens,
-        costUSD: computeLlmCost(pricing, config.model, res.usage.prompt_tokens, res.usage.completion_tokens),
+        cachedInputTokens: res.usage.prompt_tokens_details?.cached_tokens,
+        costUSD: resolveLlmCost(pricing, config.model, res.usage),
       },
       { channel: 'web' },
     );
@@ -144,6 +145,10 @@ export async function runRoomMessage(registry: ToolRegistry, roomId: string, tex
           text: prompt,
           roleId: role.id,
           channelName: 'web',
+          // The moderator already decided this member should speak, and a room turn is
+          // one conversational contribution rather than an open-ended task — so skip
+          // intake triage instead of paying for a classification per speaker per round.
+          triage: false,
         });
 
         room.transcript.push({ speaker: role.id, text: reply, ts: Date.now() });

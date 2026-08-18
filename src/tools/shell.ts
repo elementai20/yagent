@@ -23,7 +23,11 @@ export const shellTool: Tool = {
   },
   async run(args, ctx) {
     const { command } = args as { command: string };
-    const result = await getExecutor().exec(ctx.sessionKey, command, { timeoutMs: config.shellTimeoutMs });
+    // Per-turn timeout (from triage) wins over the global default: a `hard` task is
+    // usually hard *because* it builds or installs something, and the 15s default
+    // turned every one of those into a fake "command failed" the model then retried.
+    const timeoutMs = ctx.shellTimeoutMs ?? config.shellTimeoutMs;
+    const result = await getExecutor().exec(ctx.sessionKey, command, { timeoutMs });
 
     const combined = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
     const { text, truncated } = clip(combined);

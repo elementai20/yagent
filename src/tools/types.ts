@@ -11,6 +11,12 @@ export interface ToolContext {
   threadsSource?: string;
   /** Delegation nesting depth (0 = top-level user turn). Guards delegate_to_role recursion. */
   delegationDepth?: number;
+  /**
+   * Shell timeout for this turn, in ms. Set from the turn's triage profile — a `hard`
+   * task gets minutes because builds and installs need them, an `easy` one keeps the
+   * short default. Falls back to config.shellTimeoutMs when unset.
+   */
+  shellTimeoutMs?: number;
 }
 
 export interface Tool {
@@ -18,6 +24,29 @@ export interface Tool {
   description: string;
   parameters: Record<string, unknown>;
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<string>;
+}
+
+/**
+ * Hard ceiling on what any single tool may push into the history.
+ *
+ * Individual tools already cap themselves where it was obvious (shell 8k, browse,
+ * projectFiles 20k, smoke_check) — but `read_file` returns whatever `fs.readFile`
+ * gives it, and every eai-erp tool returns whatever the ERP returns. One oversized
+ * result doesn't just cost once: it lives in the transcript and is re-sent, and
+ * re-billed, on every remaining iteration of the turn.
+ *
+ * Enforcing it here covers every tool at once, including ones added later. A tool
+ * that wants a tighter limit still applies its own first; this is only the backstop.
+ */
+const MAX_TOOL_RESULT_CHARS = 20_000;
+
+function clipResult(name: string, out: string): string {
+  if (out.length <= MAX_TOOL_RESULT_CHARS) return out;
+  const dropped = out.length - MAX_TOOL_RESULT_CHARS;
+  return (
+    out.slice(0, MAX_TOOL_RESULT_CHARS) +
+    `\n\n…[${name} output truncated: ${dropped} more chars. Narrow the request — read a smaller range, filter, or search first.]`
+  );
 }
 
 export class ToolRegistry {
@@ -35,9 +64,11 @@ export class ToolRegistry {
     const tool = this.tools.get(name);
     if (!tool) return `Error: unknown tool "${name}"`;
     try {
-      return await tool.run(args, ctx);
+      return clipResult(name, await tool.run(args, ctx));
     } catch (err) {
-      return `Error: ${err instanceof Error ? err.message : String(err)}`;
+      // Errors are clipped too — a stack trace or a dumped response body from a
+      // failing tool can be just as large as a successful result.
+      return clipResult(name, `Error: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

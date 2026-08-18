@@ -1,19 +1,44 @@
 import OpenAI from 'openai';
-import { complete } from './llm.js';
+import { complete, completeStreaming } from './llm.js';
 import { loadSession, saveSession, withSessionLock } from './session.js';
 import { getMemoryContext } from './memory/memory.js';
 import { loadSkillSummaries, loadSkillBody } from './skills/loader.js';
 import { readIndex } from './knowledge/loader.js';
 import { getRole, loadRoles, resolvePersona } from './roles/loader.js';
 import type { Role } from './roles/types.js';
-import { budgetGate, recordUsage, loadBilling, computeLlmCost, describeBudget } from './usage/index.js';
+import { budgetGate, recordUsage, loadBilling, resolveLlmCost, describeBudget } from './usage/index.js';
 import { config } from './config.js';
 import { isAborting, clearAbort } from './abort.js';
 import { bus } from './events.js';
+import { triageTask, defaultTriage } from './triage.js';
+import { getContextWindow, saveContextState } from './context/window.js';
+import { compactHistory } from './context/compact.js';
 import type { ToolRegistry, ToolContext } from './tools/types.js';
 import type { Channel } from './channels/types.js';
 
-const MAX_ITERATIONS = 20;
+/**
+ * Drop a trailing assistant message whose tool_calls were never answered.
+ *
+ * OpenAI rejects any request whose history contains a tool_call with no matching
+ * `role: 'tool'` message — permanently, for every later turn on that session. A
+ * turn that dies mid-batch (context overflow, network drop) leaves exactly that,
+ * so persisting the transcript verbatim would trade "this turn failed" for "this
+ * session is dead". Cutting at the first unanswered call keeps the salvageable
+ * prefix and throws away only the orphan.
+ */
+function dropUnpairedToolCalls(messages: Message[]): Message[] {
+  const answered = new Set<string>();
+  for (const m of messages) {
+    if (m.role === 'tool' && m.tool_call_id) answered.add(m.tool_call_id);
+  }
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === 'assistant' && m.tool_calls?.length) {
+      if (m.tool_calls.some((tc) => !answered.has(tc.id))) return messages.slice(0, i);
+    }
+  }
+  return messages;
+}
 
 // Ceiling on how much bound-skill text gets inlined into the system prompt verbatim.
 // Past this, fall back to summaries + `load_skill` rather than crowding out history.
@@ -157,6 +182,16 @@ export interface RunTurnOptions {
   depth?: number;
   /** Channel name for event/usage attribution. Defaults to 'agent'. */
   channelName?: string;
+  /**
+   * Per-turn overrides. These win over triage, which wins over the role's own
+   * settings — so a caller that already knows the shape of the work can say so
+   * and skip paying for a classification.
+   */
+  model?: string;
+  maxIterations?: number;
+  shellTimeoutMs?: number;
+  /** false = skip intake triage for this turn (the caller has already scoped it). */
+  triage?: boolean;
 }
 
 /**
@@ -194,7 +229,36 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
         ? allTools.filter((t) => role.tools!.includes(t.function.name))
         : allTools;
     if (mode === 'advise') tools = tools.filter((t) => READONLY_TOOLS.has(t.function.name));
-    const model = role.model || config.model;
+    // --- Intake triage: decide how much room this task gets, before spending on it. ---
+    // Only for top-level turns, and only when the caller wants one: a delegated
+    // subtask was already scoped by whoever delegated it, and a room speaker was
+    // already routed by the moderator, so re-classifying those is a wasted call.
+    const wantTriage = config.enableTriage && depth === 0 && opts.triage !== false;
+    const triage = wantTriage
+      ? await triageTask({
+          sessionKey,
+          text,
+          roleName: role.name,
+          toolNames: tools.map((t) => t.function.name),
+          channelName,
+          roleId: role.id,
+        })
+      : defaultTriage('未啟用分流');
+
+    // Precedence: explicit per-call override → the triage tier's model (only when that
+    // tier actually configures one) → the role's pinned model → the global default.
+    // A tier with no model set leaves role.model alone, so turning triage on tunes the
+    // loop limits without silently moving anyone's spend to a different endpoint.
+    const model = opts.model ?? (triage.model || role.model || config.model);
+    const maxIterations = opts.maxIterations ?? triage.maxIterations;
+    const shellTimeoutMs = opts.shellTimeoutMs ?? triage.shellTimeoutMs;
+    // Denominator for the context meter. Resolved once per turn; the lookup itself is
+    // cached, and an unresolvable model just means the UI shows tokens with no bar.
+    const contextWindow = await getContextWindow(model);
+    // Last reading, so the top of the loop can decide whether to compact before
+    // spending on the next call. Undefined until the first response comes back.
+    let lastPromptTokens: number | undefined;
+
     // Attribute orchestrator spend to a provider/key for budgeting.
     const provider = config.openaiBaseUrl.includes('openrouter') ? 'openrouter' : 'openai';
     const keyId = provider;
@@ -207,12 +271,29 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
       codingAgent: role.codingAgent,
       threadsSource: role.threadsSource,
       delegationDepth: depth,
+      shellTimeoutMs,
     };
     let iteration = 0;
 
     const meta = { sessionKey, channel: channelName, roleId: role.id };
     console.log(`\n[loop] session=${sessionKey} role=${role.id}${depth ? ` depth=${depth}` : ''}`);
     bus.emitEvent({ type: 'turn:start', text, ts: Date.now(), ...meta });
+    if (wantTriage) {
+      console.log(`[triage] ${triage.difficulty} — ${triage.reason} → model=${model} iters=${maxIterations}`);
+      bus.emitEvent({
+        type: 'triage:result',
+        difficulty: triage.difficulty,
+        reason: triage.reason,
+        model,
+        maxIterations,
+        ts: Date.now(),
+        ...meta,
+      });
+    }
+
+    // Whether this turn produced a transcript worth keeping. Stays false when the
+    // budget gate blocked us before the first call — there is nothing new to save.
+    let persist = false;
 
     try {
       // Budget enforcement: if a governing cap is already exceeded, pause
@@ -232,8 +313,9 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           ...meta,
         });
       } else {
+        persist = true;
         let aborted = false;
-        while (iteration < MAX_ITERATIONS) {
+        while (iteration < maxIterations) {
           // Check before spending anything on this iteration. A turn that was already
           // several tool calls deep still has its transcript saved below, so the user can
           // see how far it got.
@@ -241,7 +323,67 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
             aborted = true;
             break;
           }
-          const response = await complete(messages, tools, model);
+
+          // Re-check the budget before every call, not just once per turn. The pre-turn
+          // gate alone let a single turn burn straight through a cap and only get stopped
+          // on the *next* message — and a `hard` task now gets twice the iterations, which
+          // is exactly the shape that does it. Breaking here is safe: every tool_call
+          // issued so far already has its matching tool message.
+          const nowOver = await budgetGate({ provider, keyId, roleId: role.id });
+          if (nowOver.length > 0) {
+            const b = nowOver[0];
+            finalText =
+              `[budget] 這一輪跑到第 ${iteration + 1} 圈時超出 ${describeBudget(b)}，已停在安全點。` +
+              `過程保留在對話紀錄裡；要繼續請調高 billing.json 的上限。`;
+            bus.emitEvent({
+              type: 'budget:alert',
+              budgetId: b.budget.id,
+              scope: b.budget.scope,
+              match: b.budget.match,
+              usedUSD: b.usedUSD,
+              limitUSD: b.limitUSD,
+              ts: Date.now(),
+              ...meta,
+            });
+            console.log(`[loop] session=${sessionKey} stopped by budget at iteration ${iteration + 1}`);
+            break;
+          }
+
+          // Compact before spending, not after failing. This point is the only place in
+          // the loop where the history is guaranteed consistent — every tool_call issued
+          // so far has its reply — which is what makes a safe cut possible at all.
+          if (
+            config.compactAtPct > 0 &&
+            contextWindow &&
+            lastPromptTokens &&
+            lastPromptTokens / contextWindow > config.compactAtPct
+          ) {
+            const before = messages.length;
+            const outcome = await compactHistory({ messages, sessionKey, roleId: role.id, channelName });
+            if (outcome.messages) {
+              messages.length = 0;
+              messages.push(...outcome.messages);
+              // The next response's prompt_tokens re-measures for real; clearing this
+              // stops us compacting again on a stale reading before that happens.
+              lastPromptTokens = undefined;
+              console.log(`[compact] ${before} → ${messages.length} messages (${outcome.removed} summarised)`);
+              bus.emitEvent({
+                type: 'context:compact',
+                removed: outcome.removed,
+                before,
+                after: messages.length,
+                ts: Date.now(),
+                ...meta,
+              });
+            }
+          }
+
+          const iterationNo = iteration + 1;
+          const response = config.enableStreaming
+            ? await completeStreaming(messages, tools, model, (delta) =>
+                bus.emitEvent({ type: 'llm:delta', iteration: iterationNo, delta, ts: Date.now(), ...meta }),
+              )
+            : await complete(messages, tools, model);
           const msg = response.choices[0].message;
           messages.push(msg as Message);
 
@@ -258,16 +400,49 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
                 model,
                 inputTokens: response.usage.prompt_tokens,
                 outputTokens: response.usage.completion_tokens,
-                costUSD: computeLlmCost(pricing, model, response.usage.prompt_tokens, response.usage.completion_tokens),
+                cachedInputTokens: response.usage.prompt_tokens_details?.cached_tokens,
+                costUSD: resolveLlmCost(pricing, model, response.usage),
               },
               { channel: channelName },
             );
+
+            // Context meter. `prompt_tokens` IS how full the window was for this call —
+            // no tokenizer, no estimate. Emitted every iteration so a long turn visibly
+            // fills the bar and the user can hand off before the provider refuses.
+            const contextState = {
+              sessionKey,
+              model,
+              contextWindow,
+              promptTokens: response.usage.prompt_tokens,
+              completionTokens: response.usage.completion_tokens,
+              totalTokens: response.usage.prompt_tokens + response.usage.completion_tokens,
+              iteration: iteration + 1,
+              updatedAt: Date.now(),
+            };
+            await saveContextState(contextState);
+            bus.emitEvent({ type: 'context:update', ...contextState, ts: Date.now(), ...meta });
+            lastPromptTokens = response.usage.prompt_tokens;
           }
 
-          const toolCalls = (msg.tool_calls ?? []).map((tc) => ({
-            name: tc.function.name,
-            args: JSON.parse(tc.function.arguments) as Record<string, unknown>,
-          }));
+          // Parse each call's arguments ONCE, and treat malformed JSON as a recoverable
+          // tool failure rather than a dead turn. Models emit broken argument JSON
+          // routinely; feeding the parse error back as that call's result lets the model
+          // see its own mistake and retry, which is the same contract ToolRegistry.run
+          // already uses for a tool that throws.
+          const calls = (msg.tool_calls ?? []).map((tc) => {
+            try {
+              return { tc, args: JSON.parse(tc.function.arguments) as Record<string, unknown>, parseError: null as string | null };
+            } catch (err) {
+              return {
+                tc,
+                args: {} as Record<string, unknown>,
+                parseError:
+                  `Error: could not parse your arguments as JSON (${err instanceof Error ? err.message : String(err)}). ` +
+                  `Received: ${tc.function.arguments.slice(0, 500)}. Re-issue the call with valid JSON.`,
+              };
+            }
+          });
+          const toolCalls = calls.map(({ tc, args }) => ({ name: tc.function.name, args }));
 
           bus.emitEvent({
             type: 'llm:response',
@@ -287,19 +462,39 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           const names = msg.tool_calls.map((tc) => tc.function.name).join(', ');
           console.log(`[loop:${iteration + 1}] llm → tool_calls: [${names}]`);
 
-          for (const tc of msg.tool_calls) {
-            const args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
-            bus.emitEvent({ type: 'tool:call', iteration: iteration + 1, name: tc.function.name, args, ts: Date.now(), ...meta });
-            const result = await registry.run(tc.function.name, args, ctx);
-            console.log(`[loop:${iteration + 1}] tool: ${tc.function.name} → ${result.slice(0, 100)}`);
-            bus.emitEvent({ type: 'tool:result', iteration: iteration + 1, name: tc.function.name, result, ts: Date.now(), ...meta });
-            messages.push({ role: 'tool', tool_call_id: tc.id, content: result });
+          // Run one tool call and return its result string. Shared by both the parallel
+          // and the sequential path below so they can't drift apart.
+          const runCall = async ({ tc, args, parseError }: (typeof calls)[number]) => {
+            bus.emitEvent({ type: 'tool:call', iteration: iterationNo, name: tc.function.name, args, ts: Date.now(), ...meta });
+            const result = parseError ?? (await registry.run(tc.function.name, args, ctx));
+            console.log(`[loop:${iterationNo}] tool: ${tc.function.name} → ${result.slice(0, 100)}`);
+            bus.emitEvent({ type: 'tool:result', iteration: iterationNo, name: tc.function.name, result, ts: Date.now(), ...meta });
+            return result;
+          };
 
-            // Every tool result must be pushed before we can stop — OpenAI rejects a
-            // history where a tool_call has no matching tool message, which would poison
-            // every later turn on this session. So finish the batch, then break.
-            if (isAborting(sessionKey)) aborted = true;
-          }
+          // Parallelism is opt-in per call, and only for read-only tools.
+          //
+          // Everything else in this registry is stateful in a way that makes concurrency
+          // wrong, not just risky: the shell sandbox is keyed by sessionKey and reused, so
+          // two commands share one cwd and filesystem; two write_file calls can target the
+          // same path; and dispatch_coding_task / delegate_to_role each run a whole turn of
+          // their own, with their own billing and a *derived* sub-session key that would
+          // collide. So the fast path is taken only when every call in the batch is in
+          // READONLY_TOOLS — otherwise the batch runs in order, exactly as before.
+          const allReadOnly = calls.length > 1 && calls.every((c) => READONLY_TOOLS.has(c.tc.function.name));
+          const results = allReadOnly
+            ? await Promise.all(calls.map(runCall))
+            : await (async () => {
+                const out: string[] = [];
+                for (const call of calls) out.push(await runCall(call));
+                return out;
+              })();
+
+          // Push every result before considering a stop. OpenAI rejects a history where a
+          // tool_call has no matching tool message, which would poison every later turn on
+          // this session — so the batch always completes, then we break.
+          calls.forEach(({ tc }, i) => messages.push({ role: 'tool', tool_call_id: tc.id, content: results[i] }));
+          if (isAborting(sessionKey)) aborted = true;
 
           if (aborted) break;
           iteration++;
@@ -311,18 +506,29 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           console.log(`[loop] session=${sessionKey} aborted by user at iteration ${iteration + 1}`);
         } else if (!finalText) {
           finalText =
-            `[agent: 連續 ${MAX_ITERATIONS} 圈都沒有給出結論就停了。` +
+            `[agent: 連續 ${maxIterations} 圈都沒有給出結論就停了（本回合分流為 ${triage.difficulty}）。` +
             `通常是工作切太大，或是在用工具反覆摸索。把任務拆小一點再試。]`;
         }
-
-        const historyToSave = messages.slice(1); // drop system prompt
-        await saveSession(sessionKey, historyToSave);
       }
     } catch (err) {
       // Never let a failed turn (bad API key, network, tool crash) take down the
       // gateway. Surface the error as the reply so the UI unsticks and shows why.
       finalText = `[agent error] ${err instanceof Error ? err.message : String(err)}`;
       console.error('[loop] error:', err);
+    } finally {
+      // Persist on the way out, however we got here. Previously this was the last
+      // statement of the happy path, so the two ways a hard task dies behaved in
+      // opposite ways: hitting the iteration cap saved the whole flail (poisoning
+      // the next turn), while a context overflow threw past the save and lost every
+      // iteration of work. Both now leave the same inspectable transcript.
+      if (persist) {
+        try {
+          await saveSession(sessionKey, dropUnpairedToolCalls(messages.slice(1)));
+        } catch (saveErr) {
+          // A failed save must not mask the error that caused it.
+          console.error('[loop] failed to persist session:', saveErr);
+        }
+      }
     }
 
     bus.emitEvent({ type: 'turn:end', finalText, iterations: iteration + 1, ts: Date.now(), ...meta });

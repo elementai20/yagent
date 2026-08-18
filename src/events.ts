@@ -23,6 +23,9 @@ export type AgentEvent =
       content?: string;
       toolCalls?: { name: string; args: Record<string, unknown> }[];
     })
+  // Streamed text as the model produces it. Purely additive: the completed text
+  // still arrives in llm:response, so a client that ignores deltas loses nothing.
+  | (BaseEvent & { type: 'llm:delta'; iteration: number; delta: string })
   | (BaseEvent & { type: 'tool:call'; iteration: number; name: string; args: Record<string, unknown> })
   | (BaseEvent & { type: 'tool:result'; iteration: number; name: string; result: string })
   | (BaseEvent & { type: 'turn:end'; finalText: string; iterations: number })
@@ -53,6 +56,32 @@ export type AgentEvent =
   | (BaseEvent & { type: 'room:message'; roomId: string; speaker: string; speakerName?: string; text: string })
   | (BaseEvent & { type: 'room:round:start'; roomId: string; speakers: string[] })
   | (BaseEvent & { type: 'room:round:end'; roomId: string; speakers: string[] })
+  // Task triage — the intake classification that decided this turn's model and
+  // loop limits, emitted before the first iteration so the UI can show *why*
+  // a turn was given 40 iterations instead of 5.
+  | (BaseEvent & {
+      type: 'triage:result';
+      difficulty: 'easy' | 'medium' | 'hard';
+      reason: string;
+      model: string;
+      maxIterations: number;
+    })
+  // Context meter — how full the model's context window was on the last LLM
+  // call. Emitted every iteration, so a long turn visibly fills the bar and the
+  // user can decide to hand off before the provider rejects the next call.
+  | (BaseEvent & {
+      type: 'context:update';
+      model: string;
+      contextWindow?: number;
+      promptTokens: number;
+      completionTokens: number;
+      totalTokens: number;
+      iteration: number;
+    })
+  // History compaction — the oldest stretch of the transcript was replaced by a
+  // summary so the turn could keep going. Surfaced because it is lossy: the user
+  // should be able to see that it happened, and how much went.
+  | (BaseEvent & { type: 'context:compact'; removed: number; before: number; after: number })
   // Cost/budget metering — so the dashboard updates spend live and warns on caps.
   | (BaseEvent & { type: 'cost:update'; entry: UsageEntry })
   | (BaseEvent & {

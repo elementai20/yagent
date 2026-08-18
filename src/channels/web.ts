@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { config } from '../config.js';
 import { bus } from '../events.js';
+import { readContextState } from '../context/window.js';
 import { loadSession } from '../session.js';
 import { requestAbort, listAborting } from '../abort.js';
 import { readMemory } from '../memory/memory.js';
@@ -343,12 +344,16 @@ async function handleApi(
     return true;
   }
 
-  // /api/sessions/:key  and  /api/sessions/:key/memory
-  const m = pathname.match(/^\/api\/sessions\/([^/]+)(\/memory)?$/);
+  // /api/sessions/:key  and  /api/sessions/:key/memory  and  /api/sessions/:key/context
+  const m = pathname.match(/^\/api\/sessions\/([^/]+)(\/memory|\/context)?$/);
   if (m) {
     const key = decodeURIComponent(m[1]);
-    if (m[2]) {
+    if (m[2] === '/memory') {
       sendJson(res, 200, { sessionKey: key, memory: await readMemory(key) });
+    } else if (m[2] === '/context') {
+      // The live number arrives over WS as context:update; this is the same reading
+      // read back from disk, so a reload or a second tab isn't blank until the next turn.
+      sendJson(res, 200, { sessionKey: key, context: await readContextState(key) });
     } else {
       sendJson(res, 200, { sessionKey: key, messages: await loadSession(key) });
     }

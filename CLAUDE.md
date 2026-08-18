@@ -2,6 +2,9 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+> **本專案有 knowledge graph**：回答問題前先讀 `../.kg/index.md` 的路由表，再決定要不要掃檔案。
+> 它以**程式碼**為準重寫過一次，與本檔矛盾時先懷疑本檔（已知落差見 `.kg` 的「文件單一事實來源優先序」）。
+
 ## Repo layout (star-map-y)
 
 This is the **backend** of `star-map-y`, three sibling repos under one parent directory (the parent is *not* a git repo; each child is its own):
@@ -49,11 +52,37 @@ Channel selection (`src/index.ts`): CLI starts if `--cli` is passed, or there's 
 
 1. Acquires a per-session lock (`withSessionLock`), so concurrent turns for the same session serialize.
 2. Builds a fresh system prompt each turn (`buildSystemPrompt`) = persona + current memory + skill name/description list + workspace path.
-3. Assembles `[system, ...history, user]` and runs a tool-calling loop (max 20 iterations): call LLM → if `tool_calls`, run each via `ToolRegistry.run` and append `role: 'tool'` results → repeat; otherwise the text reply ends the loop.
-4. Persists history (minus the system prompt) and calls `channel.sendReply`.
-5. Throughout, emits structured `AgentEvent`s (`turn:start`, `llm:response`, `tool:call`, `tool:result`, `turn:end`) on the global `bus` (`src/events.ts`). The web channel fans these out over WebSocket so the UI can render the workflow live; the CLI/Discord channels ignore the bus and rely on `sendReply`.
+3. **Triages the task** (`src/triage.ts`) — see below — which sets this turn's model, iteration cap and shell timeout.
+4. Assembles `[system, ...history, user]` and runs a tool-calling loop (cap from triage): call LLM → if `tool_calls`, run each via `ToolRegistry.run` and append `role: 'tool'` results → repeat; otherwise the text reply ends the loop.
+5. Persists history (minus the system prompt) **in a `finally`**, so a turn that dies mid-flight still leaves an inspectable transcript.
+6. Throughout, emits structured `AgentEvent`s (`turn:start`, `triage:result`, `llm:delta`, `llm:response`, `tool:call`, `tool:result`, `context:update`, `context:compact`, `turn:end`) on the global `bus` (`src/events.ts`). The web channel fans these out over WebSocket so the UI can render the workflow live; the CLI/Discord channels ignore the bus and rely on `sendReply`.
 
-Key implication: the system prompt is regenerated every turn, so updated memory/skills take effect immediately. History is replayed in full each turn (no summarization/truncation beyond the 20-iteration cap). A failed turn (bad API key, network, tool crash) is caught in `agent.ts` and surfaced as `[agent error] ...` text rather than crashing the gateway/channel.
+Key implication: the system prompt is regenerated every turn, so updated memory/skills take effect immediately. A failed turn (bad API key, network, tool crash) is caught in `agent.ts` and surfaced as `[agent error] ...` text rather than crashing the gateway/channel.
+
+### Task triage (`src/triage.ts`)
+
+One cheap `complete()` call before the loop classifies the request `easy | medium | hard` (JSON out, metered, falls back to `medium` on any failure — same shape as the room moderator). The tier then sets **model, `maxIterations`, and `shellTimeoutMs`** for the turn. Two deliberate properties:
+
+- **`medium` resolves to the configured defaults**, so a medium turn — and every turn when `ENABLE_TRIAGE=false` — behaves exactly as it did before triage existed. Only `easy` (5 iterations) and `hard` (2× `MAX_ITERATIONS`, 300s shell) change anything.
+- **Tier models default to `''`**, meaning "don't override". Turning triage on tunes the loop's limits without silently moving a role's spend to a different endpoint; set `TRIAGE_MODEL_HARD` to opt into escalation.
+
+Skipped when `depth > 0` (the caller already scoped the subtask) and when a caller passes `triage: false` — rooms do, because the moderator already routed that utterance. Precedence for every setting: explicit `RunTurnOptions` override → triage tier → `role.model` → global config.
+
+### Context meter + compaction (`src/context/`)
+
+`window.ts` answers "how full is the window?" with **no tokenizer and no estimate**: `usage.prompt_tokens` *is* how much context the last call consumed, counted by the provider that billed it. The denominator comes from `MODEL_CONTEXT_TOKENS` → OpenRouter's public `/api/v1/models` (cached 6h) → a small built-in table; unknown stays undefined and the UI shows tokens without a bar. Each reading is written to `WORKSPACE_DIR/.context/<key>.json` and emitted as `context:update`.
+
+`compact.ts` is the half that *acts*. At the top of an iteration — the only point where the history is guaranteed consistent, i.e. every `tool_call` already answered — if `prompt_tokens / contextWindow > COMPACT_AT_PCT` (default 0.7) the oldest stretch is replaced by one summary message. The cut point is never arbitrary: `safeSplitIndex` only cuts immediately before a `user` or `assistant` message, because a `tool` message in first position would have lost the assistant that issued its call. Measured: 43 messages → 15, keeping paths, failed approaches and what's unfinished.
+
+### Loop hardening
+
+- **`llm.ts` guards the response *shape*.** The SDK already retries 429/5xx and honours `retry-after` (`LLM_MAX_RETRIES` tunes the count) — what it can't see is OpenRouter reporting an upstream failure as **HTTP 200 with an `error` body and no `choices`**. `ensureUsable()` turns that into a real error instead of a bare `TypeError`.
+- **Malformed tool arguments are recoverable.** Argument JSON is parsed once per call; a parse failure becomes that call's tool result so the model can retry, matching `ToolRegistry.run`'s existing errors-as-strings contract.
+- **`ToolRegistry.run` caps every result** at 20k chars. Per-tool caps existed only where someone remembered (`shell`, `browse`, `projectFiles`); `read_file` and every ERP tool had none, and an oversized result is re-sent and re-billed on every remaining iteration.
+- **`budgetGate` runs every iteration**, not just once per turn — a `hard` task now gets twice the iterations, which is exactly the shape that burns through a cap mid-turn.
+- **Read-only tool batches run in parallel** (`Promise.all`); anything else stays sequential. The shell sandbox is keyed by `sessionKey` and reused, `write_file` can collide on a path, and `dispatch_coding_task` / `delegate_to_role` each run a whole metered turn on a *derived* sub-session key — none of that is safe concurrently.
+- **Streaming** (`completeStreaming`, `ENABLE_STREAMING`) reassembles chunks into the same `ChatCompletion` shape, so history/metering/the meter are unchanged. Tool calls are accumulated by `index` (the only field on every fragment), and `stream_options.include_usage` is mandatory — without it the ledger and the meter both go blind.
+- **Cost comes from the provider when it reports one** (`resolveLlmCost`). Measured on this stack: a turn reported 9,480 input tokens of which **9,280 were cached**, so the price table overstated that call ~8×. `cachedInputTokens` is recorded per entry.
 
 ## State & persistence (files-as-truth)
 
@@ -111,7 +140,7 @@ This repo doubles as **agent-os**: a trigger/orchestration layer that wraps a *s
 
 5. **Room channels** (`src/rooms/`) — multi-role meeting rooms. A room = `{ id, name, participants[], transcript[] }` persisted to `WORKSPACE_DIR/.rooms/<id>.json` (files-as-truth, same shape of storage as `.sessions/`; `ensureDefaultRoom` seeds `main`「會議室」at startup **only when no rooms exist**, so a deleted room stays deleted). Rooms are created/deleted from the UI: ids are `[a-z0-9-]` (they double as filenames and as a sessionKey segment), slugged from the name with a `room`/`-2` fallback since Chinese names slug to nothing. Deleting a room also drops its members' `room:<id>::<roleId>` sub-sessions. An unknown room id is a 404 / dropped message — never a silent fallback to `main`. Messages whose sessionKey matches `room:<id>` are routed (in `src/index.ts`) to `runRoomMessage` (`orchestrator.ts`) instead of the agent loop: it appends the user msg, has a **moderator** (one cheap `complete()` call, JSON output, metered) pick the 1–3 most relevant participants (点名 works naturally — the moderator picks the named member), then each picked role speaks once via a full **`runTurn`** on its private sub-session `room:<id>::<roleId>` (own persona/tools/budget; sees the speaker-labelled transcript **delta** since it last spoke, capped at 30 entries). Serialized per room via `withSessionLock`. Guards: moderator parse failure → falls back to the first participant; empty room → system notice.
 
-**New AgentEvents** (`src/events.ts`, also carry optional `roleId`): `dispatch:start|event|end`, `delegate:start|event|end`, `room:message`/`room:round:start|end`, `cost:update`, `budget:alert`. **REST**: read — `/api/roles`, `/api/usage`, `/api/tools`, `/api/agents`, `/api/threads-sources`, `/api/monitor/threads`, `/api/rooms`, `/api/rooms/:id`; write — `POST /api/roles/:id` (persists a role's editable fields via `saveRole`, whose allowlist now includes `threadsSource`), `POST /api/rooms` `{name}` → 201, `DELETE /api/rooms/:id`, `POST /api/rooms/:id/participants` `{add?|remove?: roleId}`, `POST /api/dispatch` `{roleId, text, sessionKey?, actionMode?}` → 202 (start a turn from outside the browser). These must stay mirrored in `../yagent-web/lib/types.ts` + `../yagent-web/lib/store.ts`.
+**New AgentEvents** (`src/events.ts`, also carry optional `roleId`): `dispatch:start|event|end`, `delegate:start|event|end`, `room:message`/`room:round:start|end`, `triage:result`, `llm:delta`, `context:update`, `context:compact`, `cost:update`, `budget:alert`. **REST**: read — `/api/roles`, `/api/usage`, `/api/tools`, `/api/agents`, `/api/threads-sources`, `/api/monitor/threads`, `/api/rooms`, `/api/rooms/:id`, `/api/sessions/:key/context` (the persisted context-meter reading, so a reload isn't blank until the next turn); write — `POST /api/roles/:id` (persists a role's editable fields via `saveRole`, whose allowlist now includes `threadsSource`), `POST /api/rooms` `{name}` → 201, `DELETE /api/rooms/:id`, `POST /api/rooms/:id/participants` `{add?|remove?: roleId}`, `POST /api/dispatch` `{roleId, text, sessionKey?, actionMode?}` → 202 (start a turn from outside the browser). These must stay mirrored in `../yagent-web/lib/types.ts` + `../yagent-web/lib/store.ts`.
 
 **Action mode** (per role + per turn): `role.actionMode` (`'act'` default | `'advise'`) and a per-turn override threaded through `handle(...,actionMode?)` and the WS `send` message (like plan/edit mode). In `advise`, the agent loop filters tools to `READONLY_TOOLS` (`agent.ts`) — read-only/advisory, no write/shell/browse/dispatch. **Swappable harness registry**: `src/coding-agent/index.ts` `factories` map — add a backend there to make it selectable per-role (`listCodingAgents()` → `/api/agents`).
 

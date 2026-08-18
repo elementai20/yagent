@@ -24,6 +24,50 @@ export const config = {
   // Set to the web UI's URL in prod; '*' is fine for local/demo.
   webOrigin: process.env.WEB_ORIGIN ?? '*',
 
+  // How many times the OpenAI SDK retries a 429/5xx/connection failure before giving
+  // up. The SDK's own default is 2 and it already honours retry-after — this only
+  // makes it tunable. It does NOT cover a gateway that reports upstream failures as
+  // HTTP 200 with an error body; see ensureUsable() in llm.ts for that one.
+  llmMaxRetries: Number(process.env.LLM_MAX_RETRIES ?? 2),
+
+  // Stream the orchestrator's replies so the UI renders text as it is produced.
+  // Only the agent loop streams; triage / compaction / the room moderator are small
+  // JSON calls where streaming buys nothing. false = the old blocking behaviour.
+  enableStreaming: process.env.ENABLE_STREAMING !== 'false',
+
+  // --- Agent loop limits ---
+  // Default ceiling on tool-calling iterations per turn. This is only the *default*:
+  // triage (below) and any caller of runTurn may override it per turn, which is the
+  // whole point — a lookup and a multi-file refactor should not share one limit.
+  maxIterations: Number(process.env.MAX_ITERATIONS ?? 20),
+
+  // --- Task triage ---
+  // One cheap LLM call at intake classifies the request easy | medium | hard, and the
+  // matching profile picks the model + loop limits for the turn (src/triage.ts).
+  // Costs one extra call per top-level turn; ENABLE_TRIAGE=false skips it entirely.
+  enableTriage: process.env.ENABLE_TRIAGE !== 'false',
+  // Model that does the classifying. '' = OPENAI_MODEL. Point this at something cheap.
+  triageModel: process.env.TRIAGE_MODEL ?? '',
+  // Per-tier orchestrator model. '' = leave whatever the role/config already chose, so
+  // triage still tunes the loop limits without silently overriding a pinned role.model.
+  triageModelEasy: process.env.TRIAGE_MODEL_EASY ?? '',
+  triageModelMedium: process.env.TRIAGE_MODEL_MEDIUM ?? '',
+  triageModelHard: process.env.TRIAGE_MODEL_HARD ?? '',
+
+  // --- History compaction ---
+  // Fraction of the context window at which the loop replaces its oldest messages
+  // with a summary. 0 disables compaction entirely (the pre-compaction behaviour:
+  // the meter warns, nothing acts). Only fires when the window size is known.
+  compactAtPct: Number(process.env.COMPACT_AT_PCT ?? 0.7),
+  // Model that writes the summary. '' = OPENAI_MODEL. Cheap is fine here.
+  compactModel: process.env.COMPACT_MODEL ?? '',
+
+  // --- Context meter ---
+  // Total context window of OPENAI_MODEL, in tokens. 0 = resolve it automatically
+  // (OpenRouter's public model catalog, else a built-in table). Set this when the
+  // endpoint is neither (a self-hosted or proxied OpenAI-compatible server).
+  modelContextTokens: Number(process.env.MODEL_CONTEXT_TOKENS ?? 0),
+
   // Coding-agent dispatch (the swappable sub-harness for heavy coding tasks).
   // claude = Claude Code; opencode = opencode (point at OpenRouter via OPENCODE_MODEL).
   codingAgent: (process.env.CODING_AGENT ?? 'claude') as 'claude' | 'opencode' | 'codex',

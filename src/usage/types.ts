@@ -17,6 +17,16 @@ export interface UsageEntry {
   model: string;
   inputTokens?: number;
   outputTokens?: number;
+  /**
+   * Of `inputTokens`, how many the provider served from its prompt cache.
+   *
+   * Measured, not assumed: on `minimax/minimax-m2.5` via OpenRouter this is always 0
+   * — that route has no prompt caching, so history compaction is the cost lever, not
+   * caching. The field is recorded anyway because OpenRouter *does* report it for
+   * providers that support it, so switching model makes the saving visible in the
+   * ledger immediately instead of being guessed at.
+   */
+  cachedInputTokens?: number;
   costUSD: number;
 }
 
