@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { config } from '../config.js';
 import { bus } from '../events.js';
 import { readContextState } from '../context/window.js';
+import { browseFiles, type FileRoot } from '../files/browse.js';
 import { loadSession } from '../session.js';
 import { requestAbort, listAborting } from '../abort.js';
 import { readMemory } from '../memory/memory.js';
@@ -336,6 +337,26 @@ async function handleApi(
     const report = await loadReport(decodeURIComponent(geoMatch[1]));
     if (report) sendJson(res, 200, { report });
     else sendJson(res, 404, { error: `unknown report "${geoMatch[1]}"` });
+    return true;
+  }
+
+  // Backs the composer's `@` file mention. Read-only and path-guarded by construction:
+  // it only ever walks the two roots the read tools already guard, and returns absolute
+  // paths because both resolvers accept those — so a picked file is unambiguous about
+  // which root it came from.
+  if (pathname === '/api/files' && req.method === 'GET') {
+    const rootParam = url.searchParams.get('root');
+    const root = rootParam === 'workspace' || rootParam === 'projects' ? (rootParam as FileRoot) : undefined;
+    if (rootParam && !root) {
+      sendJson(res, 400, { error: 'root must be "workspace" or "projects"' });
+      return true;
+    }
+    const entries = await browseFiles({
+      root,
+      q: url.searchParams.get('q') ?? '',
+      limit: Number(url.searchParams.get('limit') ?? 40),
+    });
+    sendJson(res, 200, { entries });
     return true;
   }
 

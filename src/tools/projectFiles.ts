@@ -17,7 +17,7 @@ import type { Tool } from './types.js';
 const MAX_FILE_CHARS = 20000;
 const MAX_ENTRIES = 200;
 /** Directories that are never worth listing to a model. */
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'target', 'coverage', '.venv']);
+export const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'target', 'coverage', '.venv']);
 
 type Resolved =
   | { ok: true; path: string }
