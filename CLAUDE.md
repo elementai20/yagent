@@ -36,7 +36,34 @@ npm --prefix ../yagent-web run dev    # Next dev server on :3000 (talks to backe
 npm run web:build                     # next build (static export) → ../yagent-web/dist, served by the backend in prod
 ```
 
-There is **no test runner, linter, or formatter** configured (here or in `../yagent-web`). "Run tests" means exercising the agent manually via `npm run dev:cli` or the web UI. `npm run build` (tsc with `strict: true`) is the only automated check — use it to catch type errors. `npm --prefix ../yagent-web run build` runs `next build` (type-checks + statically exports to `dist/`) and is the equivalent check for the frontend.
+```bash
+npm test              # vitest — 63 tests, ~2s, no network and no tokens spent
+npm run test:watch    # vitest in watch mode
+npm run test:types    # tsc --noEmit over src/ *and* tests/
+npm run test:api:setup  # once: create tests/api/.venv and install pytest
+npm run test:api      # pytest — boots a real backend, drives it over HTTP + WS
+npm run test:all      # all three
+```
+
+**Two test layers** (see `tests/README.md`):
+
+- **vitest** (`tests/unit`, `tests/integration`) drives the loop in-process against a fake
+  OpenAI-compatible HTTP endpoint (`tests/fakes/openai-server.ts`), not a module mock — the
+  fake pins the *wire contract*, which is what must survive `src/llm.ts` being reimplemented.
+  It records every request body, so a test can assert on what was sent.
+- **pytest** (`tests/api`) boots `tsx src/index.ts --web` on a throwaway workspace and asserts
+  the REST + WebSocket surface `../yagent-web` consumes. A failure here means a browser breaks.
+
+Isolation matters because `src/config.ts` freezes `process.env` at import: `tests/setup.ts`
+runs first, points `DOTENV_CONFIG_PATH` at a near-empty `tests/.env.test` (so the developer's
+real `.env` — keys, `ALLOW_SHELL`, ERP tokens — never leaks into a run), and gives each test
+file its own `WORKSPACE_DIR`. A test that needs different config calls `loadStack({...})`,
+which resets the module registry and hands back the *matching* `bus`/`runTurn` instances.
+
+There is still **no linter or formatter** configured (here or in `../yagent-web`).
+`npm run build` (tsc with `strict: true`) remains the type check;
+`npm --prefix ../yagent-web run build` is the frontend equivalent. Neither replaces actually
+running the thing — see the acceptance list in `DESIGN-new-core-pi.md` §8.
 
 Channel selection (`src/index.ts`): CLI starts if `--cli` is passed, or there's no `DISCORD_TOKEN` and stdin is a real TTY (so headless deploys don't block on a `you:` prompt). Discord starts whenever `DISCORD_TOKEN` is set. The web channel starts if `ENABLE_WEB=true` or `--web` is passed. All can run at once — each is just another `Channel` pushed onto the same `channels[]` array and wired to the same agent.
 
