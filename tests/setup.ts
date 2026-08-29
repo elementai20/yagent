@@ -38,11 +38,6 @@ const baseline: Record<string, string> = {
   ALLOW_SHELL: 'false',
   ALLOW_BROWSER: 'false',
   MAX_ITERATIONS: '6',
-  // Room defaults, pinned here rather than left to config.ts's own defaults: `freshEnv`
-  // only restores keys that appear in this baseline, so a test that overrides one of
-  // these would otherwise leak it into every test that runs after it.
-  ROOM_MAX_ROUNDS: '3',
-  ROOM_AUTO_INVITE: 'true',
   LLM_MAX_RETRIES: '0',
   COMPACT_AT_PCT: '0.7',
   OPENROUTER_PROVIDER_ONLY: '',

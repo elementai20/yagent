@@ -58,6 +58,41 @@ export const config = {
   // Set to the web UI's URL in prod; '*' is fine for local/demo.
   webOrigin: process.env.WEB_ORIGIN ?? '*',
 
+  // --- Auth (Google sign-in) ---
+  // The gate in front of /ws and /api/*. Self-disabling like every other optional
+  // subsystem here: unset the client id and the server behaves exactly as it did
+  // before auth existed — which is why start() logs a loud warning in that case
+  // rather than letting a public deployment be quietly open.
+  authGoogleClientId: process.env.AUTH_GOOGLE_CLIENT_ID ?? '',
+  authGoogleClientSecret: process.env.AUTH_GOOGLE_CLIENT_SECRET ?? '',
+  // Must match a redirect URI registered on the OAuth client, byte for byte.
+  // Empty = derived per-request from the incoming Host, which works but breaks the
+  // moment there is a proxy in front, so set it explicitly in prod.
+  authRedirectUri: process.env.AUTH_REDIRECT_URI ?? '',
+  // WHO MAY SIGN IN. Comma-separated emails, case-insensitive. This is the only thing
+  // standing between a public URL and anyone with a Google account, so an EMPTY list
+  // means nobody gets in — never "everybody". Env rather than a file so the roster
+  // changes without a commit or a rebuild.
+  authAllowedEmails: (process.env.AUTH_ALLOWED_EMAILS ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
+  // HMAC key for the access JWT and the transient OAuth state cookie. Required when
+  // auth is on; the server refuses to start without it rather than inventing one,
+  // because a per-boot random key silently logs everyone out on every restart.
+  authJwtSecret: process.env.AUTH_JWT_SECRET ?? '',
+  // Access tokens are short by design — they are the thing held in browser memory and
+  // replayed on every call, and there is no way to revoke one before it expires.
+  authAccessTtlSec: Number(process.env.AUTH_ACCESS_TTL_SEC ?? 900),
+  // Refresh tokens are long, single-use and rotating; the store can revoke them.
+  authRefreshTtlDays: Number(process.env.AUTH_REFRESH_TTL_DAYS ?? 30),
+  // The refresh cookie's Secure flag. Default on; only turn it off for plain-http
+  // local testing, where a browser would otherwise drop the cookie silently.
+  authCookieSecure: process.env.AUTH_COOKIE_SECURE !== 'false',
+  // Where the browser lands after a successful sign-in. Empty = '/' on the same host,
+  // which is right for the monolith deploy; set it when the UI is deployed separately.
+  authSuccessRedirect: process.env.AUTH_SUCCESS_REDIRECT ?? '',
+
   // How many times the OpenAI SDK retries a 429/5xx/connection failure before giving
   // up. The SDK's own default is 2 and it already honours retry-after — this only
   // makes it tunable. It does NOT cover a gateway that reports upstream failures as

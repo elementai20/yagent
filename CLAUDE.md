@@ -142,6 +142,45 @@ All runtime state lives under `WORKSPACE_DIR` (default `./workspace`, gitignored
 - **Knowledge** (L2 doc library, `knowledge/<area>/*.md`): files-as-truth, on-demand retrieval (no vector store, no fine-tuning). `knowledge/INDEX.md` is injected into every system prompt as an always-on map (progressive disclosure); `search_knowledge` (grep-style) and `read_doc` pull full docs on demand, both path-guarded to `knowledge/` via `resolveInKnowledge` (`src/knowledge/loader.ts`, mirrors `resolveInWorkspace`). A role binds reference docs via `role.knowledge` (paths relative to `knowledge/`), surfaced as "your reference docs". Adding/editing knowledge is pure file creation.
 - **Plugins** (code-based, `plugins/<dir>/index.ts`): `export default { name, init(ctx) }`. `init` receives a `PluginContext` to `registerTool`/`registerChannel`. Loaded at startup by `src/plugins/loader.ts`; failures are swallowed so one bad plugin can't take down the gateway.
 
+## Auth (`src/auth/`) — the gate in front of `/ws` and `/api/*`
+
+Google sign-in, JWT access token, rotating refresh token. **A gate, not a tenancy model**:
+everyone who gets in still shares one workspace (same sessions, rooms, ledger). What it
+adds is "who may reach it at all", which is what was missing while a public URL answered
+`/ws` and `/api/dispatch` to anyone.
+
+- **Self-disabling.** No `AUTH_GOOGLE_CLIENT_ID` → the server behaves exactly as before,
+  and the whole pre-auth pytest suite still passes against it. That default fails *open*,
+  so `start()` prints `[auth] DISABLED — …open to anyone who can reach this port`, and a
+  **half**-configured gate (two of the three secrets) is a startup error — someone who set
+  two variables believes the door is locked.
+- **`AUTH_ALLOWED_EMAILS` (env, comma-separated) is the entire access-control model**, and
+  an **empty list admits nobody**. The tempting reading — nothing configured, so let
+  everyone in — turns a missing env var into an open public URL. It is re-checked on every
+  refresh, not just at sign-in, so removing an email takes effect within one access-token
+  lifetime instead of waiting a month for the refresh token to lapse.
+- **Two tokens, held differently, on purpose.** Access = short HS256 JWT, browser memory
+  only, replayed on every call; stateless, so revoking it early is impossible and its TTL
+  *is* the revocation delay. Refresh = long, single-use, rotating, HttpOnly cookie scoped
+  to `/api/auth`, stored server-side as files-as-truth (`WORKSPACE_DIR/.auth/refresh/`,
+  hash only). Both in localStorage would make one XSS a permanent takeover.
+- **Rotation buys reuse detection**: a spent token coming back means two parties hold it,
+  and there is no way to tell which is the thief — so `rotateRefreshToken` revokes the
+  whole **family**, including the live copy. A silent theft becomes a visible logout.
+- **The socket is half the gate.** Browsers cannot set headers on a WS handshake, so the
+  access token rides in `?token=` and is checked in `verifyClient`, before the upgrade
+  completes. Locking only REST would be theatre — a `send` frame starts a real billable
+  turn with exactly `/api/dispatch`'s privileges.
+- **Guarded by default**: `isPublicApiPath()` is an allowlist of the handful of routes
+  sign-in itself needs, so a new endpoint is protected by whoever *doesn't* remember.
+- **Frontend** (`../yagent-web/lib/auth.ts`): a `window.fetch` interceptor adds the Bearer
+  header and does one refresh + one retry on a 401 — one interception point instead of 21
+  call sites across six files, none of which can be forgotten. `credentials: 'include'` on
+  the refresh call is load-bearing for a split deploy; so is `WEB_ORIGIN`, because the
+  cookie is only offered to a named origin, never to the `'*'` default (reflecting an
+  arbitrary origin *with* credentials would let any page call `/api/auth/refresh` with the
+  visitor's cookie and read back a working token).
+
 ## Channels
 
 A `Channel` (`src/channels/types.ts`) has `name`, `start(onMessage)`, and `sendReply(sessionKey, text)`. `start` wires the channel's events to the agent handler.

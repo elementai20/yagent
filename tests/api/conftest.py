@@ -38,7 +38,35 @@ def fake_llm():
 
 @pytest.fixture(scope="session")
 def backend(fake_llm):
-    """`tsx src/index.ts --web` on a throwaway workspace. Yields its base URL."""
+    """`tsx src/index.ts --web` on a throwaway workspace. Yields its base URL.
+
+    Auth is OFF here, and every pre-auth test in this suite still passes against it —
+    which is the property worth having: configuring nothing leaves the server behaving
+    exactly as it did before the gate existed.
+    """
+    yield from _boot_backend(fake_llm, {})
+
+
+# The gate's own settings. AUTH_ALLOWED_EMAILS is what a real sign-in would be checked
+# against; the gate tests below mint their access token directly, since driving Google's
+# consent screen from pytest is not a thing.
+AUTH_JWT_SECRET = "pytest-jwt-secret-value-long-enough"
+AUTH_ENV = {
+    "AUTH_GOOGLE_CLIENT_ID": "pytest-client.apps.googleusercontent.com",
+    "AUTH_GOOGLE_CLIENT_SECRET": "pytest-client-secret",
+    "AUTH_JWT_SECRET": AUTH_JWT_SECRET,
+    "AUTH_ALLOWED_EMAILS": "yale@example.com",
+    "AUTH_COOKIE_SECURE": "false",
+}
+
+
+@pytest.fixture(scope="session")
+def backend_auth(fake_llm):
+    """A second backend with the Google gate switched on. Yields its base URL."""
+    yield from _boot_backend(fake_llm, AUTH_ENV)
+
+
+def _boot_backend(fake_llm, extra_env: dict[str, str]):
     port = _free_port()
     workspace = tempfile.mkdtemp(prefix="yagent-api-test-")
 
@@ -59,6 +87,7 @@ def backend(fake_llm):
         "ALLOW_SHELL": "false",
         "ALLOW_BROWSER": "false",
         "MAX_ITERATIONS": "3",
+        **extra_env,
     }
     env.pop("DISCORD_TOKEN", None)
 
@@ -79,7 +108,9 @@ def backend(fake_llm):
             out = proc.stdout.read() if proc.stdout else ""
             pytest.fail(f"backend exited during startup (code {proc.returncode}):\n{out}")
         try:
-            if requests.get(f"{base}/api/roles", timeout=1).ok:
+            # 401 counts as ready: with the gate on, /api/roles answers exactly that,
+            # and waiting for a 200 would hang until the startup timeout.
+            if requests.get(f"{base}/api/roles", timeout=1).status_code in (200, 401):
                 break
         except requests.RequestException:
             time.sleep(0.3)

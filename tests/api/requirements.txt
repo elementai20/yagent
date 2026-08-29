@@ -1,3 +1,6 @@
 pytest==8.3.4
 requests==2.32.3
 websocket-client==1.8.0
+# Mints an access token the way the browser would receive one, so the gate tests
+# exercise the real wire format instead of a backdoor.
+PyJWT==2.10.1

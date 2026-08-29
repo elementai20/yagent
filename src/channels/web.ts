@@ -23,30 +23,9 @@ import { isVoiceConfigured, transcribe } from '../voice.js';
 import { isVisionConfigured, describeImage } from '../vision.js';
 import type { Channel, MessageHandler } from './types.js';
 import type { ToolRegistry } from '../tools/types.js';
-
-const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // Whisper's per-request limit
-// Images are downscaled client-side before upload; this only catches a client that didn't.
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-
-
-/** Collect a request body into a Buffer, rejecting bodies over the cap. */
-function readBody(req: http.IncomingMessage, cap = MAX_AUDIO_BYTES): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    req.on('data', (c: Buffer) => {
-      size += c.length;
-      if (size > cap) {
-        reject(new Error(`body too large (cap ${Math.round(cap / 1024 / 1024)}MB)`));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
-  });
-}
+import { MAX_IMAGE_BYTES, readBody, sendJson, setCors } from './http.js';
+import { handleAuthApi } from '../auth/routes.js';
+import { assertAuthConfig, authenticate, authenticateUpgrade, describeAuthState, isAuthEnabled, isPublicApiPath } from '../auth/guard.js';
 
 /**
  * Listen on `startPort`, scanning upward on EADDRINUSE up to `maxExtra` times.
@@ -93,20 +72,6 @@ const CONTENT_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-/** Allow the separately-deployed web UI to call the API cross-origin. */
-function setCors(res: http.ServerResponse) {
-  res.setHeader('Access-Control-Allow-Origin', config.webOrigin);
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-}
-
-function sendJson(res: http.ServerResponse, status: number, body: unknown) {
-  const payload = JSON.stringify(body);
-  setCors(res);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
-  res.end(payload);
-}
-
 async function listSessionKeys(): Promise<string[]> {
   try {
     const files = await fs.readdir(path.join(config.workspaceDir, '.sessions'));
@@ -127,10 +92,21 @@ async function handleApi(
   if (!pathname.startsWith('/api/')) return false;
 
   // CORS preflight (e.g. the audio/webm POST to /api/transcribe is non-simple).
+  // Answered before the gate: a preflight carries no credentials by design, so
+  // rejecting it would only turn every guarded call into an opaque CORS error.
   if (req.method === 'OPTIONS') {
-    setCors(res);
+    setCors(res, req);
     res.writeHead(204);
     res.end();
+    return true;
+  }
+
+  // The gate. /api/auth/* answers for itself; everything else needs a valid access
+  // token. The allowlist lives in guard.ts so that a route added below this line is
+  // guarded by default rather than by whoever remembers to guard it.
+  if (await handleAuthApi(req, res, url)) return true;
+  if (isAuthEnabled() && !isPublicApiPath(pathname) && !(await authenticate(req))) {
+    sendJson(res, 401, { error: 'unauthenticated' }, req);
     return true;
   }
 
@@ -472,7 +448,23 @@ export function createWebChannel(registry: ToolRegistry): Channel {
     });
   });
 
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  // The socket is the other half of the gate, and locking only the REST side would be
+  // theatre: a `send` frame starts a real, billable turn with exactly the privileges
+  // /api/dispatch has. Browsers cannot set headers on a WebSocket handshake, so the
+  // access token rides in the query string — rejected here, before the upgrade
+  // completes, rather than by closing a socket that already exists.
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    verifyClient: (info, cb) => {
+      if (!isAuthEnabled()) return cb(true);
+      void authenticateUpgrade(info.req).then((user) => {
+        if (user) return cb(true);
+        console.warn('[web] rejected unauthenticated /ws upgrade');
+        cb(false, 401, 'Unauthorized');
+      });
+    },
+  });
   // In `{ server }` mode the WSS re-emits the http server's listen errors; without
   // a handler an EADDRINUSE during port-scanning would crash as an unhandled
   // 'error'. Swallow it here — listenWithRetry drives the actual retry/reject.
@@ -524,6 +516,9 @@ export function createWebChannel(registry: ToolRegistry): Channel {
 
     async start(onMessage: MessageHandler) {
       messageHandler = onMessage;
+      // Fail loudly on a half-configured gate, and say out loud when there isn't one.
+      assertAuthConfig();
+      console.log(describeAuthState());
       // On a PaaS (PORT injected) bind exactly; locally scan upward if busy.
       const port = await listenWithRetry(server, config.webPort, config.portFromPaaS ? 0 : 10);
       console.log(`[web] UI server on http://localhost:${port} (ws: /ws)`);

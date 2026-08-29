@@ -17,13 +17,24 @@ import type { UsageEntry } from '../../src/usage/types.js';
  *
  * Env not named in `env` is restored to the baseline `tests/setup.ts` installed, so
  * one test's override cannot leak into the next.
+ *
+ * "Restored to the baseline" has to cover keys the baseline never had, which is the
+ * subtle half: a test that sets `ROOM_MAX_ROUNDS=1` used to leave it set for every test
+ * that ran afterwards, because restoring the baseline only rewrites keys the baseline
+ * lists. Both times that bit, the symptom was a *later* test failing on a value it never
+ * mentioned. So overrides introduced here are remembered and cleared on the next call.
  */
+let extraKeys: string[] = [];
+
 export async function freshEnv(env: Record<string, string | undefined> = {}): Promise<void> {
-  for (const [k, v] of Object.entries(baselineEnv())) process.env[k] = v;
+  const baseline = baselineEnv();
+  for (const k of extraKeys) if (!(k in baseline)) delete process.env[k];
+  for (const [k, v] of Object.entries(baseline)) process.env[k] = v;
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
+  extraKeys = Object.keys(env).filter((k) => !(k in baseline));
   vi.resetModules();
 }
 
