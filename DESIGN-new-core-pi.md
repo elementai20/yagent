@@ -102,6 +102,45 @@ completeSimple(model, context, options?): Promise<AssistantMessage>;
 maxTokens / input / compat`），可以直接手寫。
 → **地端 vLLM／llama.cpp／客戶的 Azure 專屬部署都是同一條路。** 這就是買 pi 的真正理由。
 
+### F4 — spike 實跑確認（2026-08-29，`npx tsx` 打自家假端點）
+
+上面三點是讀原始碼推的，這一輪是**真的跑起來**量的。四項確認、兩項新發現：
+
+確認：
+- 手工建的 `Model`（不在任何 catalog 裡）+ 自訂 provider 直接可用，auth 走我們自己的 key。
+- 純 JSON Schema 的工具**原封不動送出去**（多帶一個無害的 `strict: false`）。
+- `compat.openRouterRouting` → wire 上的 `provider: {"only":["DeepInfra"]}`。**D5 成立。**
+- `completeSimple()` 內部就是 `stream: true` + `stream_options.include_usage`。**D1 成立**，
+  只會剩一條路徑。
+- 串流事件：`start / text_start / text_delta / text_end / done`，`text_delta.delta` 就是增量。
+- 圖片：`{type:'image', data, mimeType}` → wire 上的 `image_url` data URL。vision 路徑很短。
+- 錯誤：**不 throw**，回 `stopReason:'error'` + `errorMessage`。SSE 裡的上游錯誤訊息
+  **有被保留**（實測 `Provider returned error: upstream is down` 原文帶出來），
+  HTTP 500 也帶原文。**D2 成立且不損失診斷力。**
+
+⚠️ 新發現 1 —— **`usage.input` 不含 cache，OpenAI 的 `prompt_tokens` 含**：
+
+```
+假端點回報 prompt_tokens=1000（其中 cached_tokens=640）
+pi 解出來        input=360   cacheRead=640   totalTokens=1050
+```
+
+我們的 `UsageEntry.inputTokens` 現在的語意是「`prompt_tokens`，含快取命中」，
+context 儀表的 `promptTokens`（「這次呼叫的視窗有多滿」）也是同一個數字。
+所以 adapter **必須** `inputTokens = usage.input + usage.cacheRead`。
+直接用 `usage.input` 會讓帳本與儀表雙雙少算，而且不會有任何東西壞掉 —— 只是數字錯了。
+`tests/integration/usage-ledger` 那條 `inputTokens: 1000 / cachedInputTokens: 640`
+就是為了擋這個。
+
+⚠️ 新發現 2 —— **工具參數回來時已經是物件，不是 JSON 字串**：
+`content: [{type:'toolCall', id, name, arguments: {path:'中文/a.md'}}]`。
+`agent.ts` 目前拿 `tc.function.arguments` 當字串去 `JSON.parse`，所以 adapter 要
+`JSON.stringify` 回去。（順帶：那條「壞掉的參數 JSON 要能復原」的路徑在 pi 之後
+變成幾乎不可能發生 —— pi 自己會解析。既有測試仍然要綠，因為那是模型層的契約。）
+
+`responseId` 有保留（`chatcmpl-fake`），**D3 的回填方案可行**；
+`responseModel` 與上游名稱則如預期不見了。
+
 ---
 
 ## 4. 檔案級變更清單

@@ -186,3 +186,35 @@ describe('llm.ts — response handling', () => {
     await expect(llm.complete([{ role: 'user', content: 'q' }], [])).rejects.toThrow(/upstream is down/i);
   });
 });
+
+describe('llm.ts — mid-stream upstream failure', () => {
+  beforeEach(() => fakeLlm().reset());
+
+  /**
+   * A gateway that already answered 200 and *then* hit an upstream failure reports it
+   * inside the SSE stream: `data: {"error": ...}`, no `finish_reason`, no `[DONE]`.
+   *
+   * Swallowing that would end the turn with an empty reply and no usage, which reads
+   * to the user as "the agent said nothing" rather than "the provider failed". Both
+   * the current reassembler and pi's StreamFn contract turn it into a real error —
+   * this pins that they agree.
+   */
+  it('surfaces an error that arrives inside the stream', async () => {
+    const { llm } = await loadStack();
+    fakeLlm().enqueue({ kind: 'streamError', message: 'Provider returned error: upstream is down' });
+
+    await expect(llm.completeStreaming([{ role: 'user', content: 'q' }], [])).rejects.toThrow(
+      /upstream is down/i,
+    );
+  });
+
+  it('does not leave a half-assembled reply behind when the stream errors', async () => {
+    const { runTurn, ToolRegistry } = await loadStack({ ENABLE_STREAMING: 'true' });
+    fakeLlm().enqueue({ kind: 'streamError', message: 'upstream is down' });
+
+    const out = await runTurn(new ToolRegistry(), { sessionKey: 'stream-err', text: 'go' });
+
+    expect(out).toMatch(/^\[agent error\]/);
+    expect(out).toMatch(/upstream is down/i);
+  });
+});

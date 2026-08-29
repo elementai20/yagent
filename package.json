@@ -2,7 +2,7 @@
   "name": "yagent-backend",
   "version": "0.1.0",
   "license": "Apache-2.0",
-  "description": "star-map-y backend \u2014 the agent network (derived from yagent)",
+  "description": "star-map-y backend — the agent network (derived from yagent)",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -24,6 +24,7 @@
     "test:all": "npm run test && npm run test:types && npm run test:api"
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "0.84.4",
     "discord.js": "^14.16.3",
     "dotenv": "^16.4.7",
     "e2b": "^1.13.2",

@@ -46,7 +46,19 @@ export interface ScriptedRaw {
   body: unknown;
 }
 
-export type Scripted = ScriptedText | ScriptedToolCalls | ScriptedRaw;
+/**
+ * An error delivered *inside* an SSE stream — `data: {"error": ...}` and no
+ * `finish_reason`. This is how a gateway reports an upstream failure once the
+ * response has already been committed to streaming, and it is a different shape from
+ * `ScriptedRaw`'s HTTP-200-with-an-error-body.
+ */
+export interface ScriptedStreamError {
+  kind: 'streamError';
+  message: string;
+  code?: number;
+}
+
+export type Scripted = ScriptedText | ScriptedToolCalls | ScriptedRaw | ScriptedStreamError;
 
 export interface FakeUsage {
   prompt_tokens: number;
@@ -220,6 +232,19 @@ export async function startFakeLlm(): Promise<FakeLlm> {
       }
 
       const model = parsed.model ?? 'fake-model';
+
+      if (next.kind === 'streamError') {
+        // A gateway that already sent 200 and then hit an upstream failure.
+        if (parsed.stream) {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+          res.write(`data: ${JSON.stringify({ error: { message: next.message, code: next.code ?? 502 } })}\n\n`);
+          res.end();
+        } else {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: next.message, code: next.code ?? 502 } }));
+        }
+        return;
+      }
 
       if (parsed.stream) {
         res.writeHead(200, {
