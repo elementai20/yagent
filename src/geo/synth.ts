@@ -54,7 +54,7 @@ export async function synthesize(
   );
   const costUSD = await meterCompletion(sessionKey, model, res);
 
-  const raw = res.choices[0]?.message?.content ?? '';
+  const raw = res.message.content ?? '';
   try {
     const json = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '') as { gaps?: unknown; oneLineAction?: unknown };
     return {

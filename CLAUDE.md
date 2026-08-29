@@ -37,7 +37,7 @@ npm run web:build                     # next build (static export) → ../yagent
 ```
 
 ```bash
-npm test              # vitest — 63 tests, ~2s, no network and no tokens spent
+npm test              # vitest — 84 tests, ~4s, no network and no tokens spent
 npm run test:watch    # vitest in watch mode
 npm run test:types    # tsc --noEmit over src/ *and* tests/
 npm run test:api:setup  # once: create tests/api/.venv and install pytest
@@ -50,7 +50,8 @@ npm run test:all      # all three
 - **vitest** (`tests/unit`, `tests/integration`) drives the loop in-process against a fake
   OpenAI-compatible HTTP endpoint (`tests/fakes/openai-server.ts`), not a module mock — the
   fake pins the *wire contract*, which is what must survive `src/llm.ts` being reimplemented.
-  It records every request body, so a test can assert on what was sent.
+  It records every request body, so a test can assert on what was sent. That bet paid off:
+  the whole of `tests/integration/` passed unchanged through the pi swap.
 - **pytest** (`tests/api`) boots `tsx src/index.ts --web` on a throwaway workspace and asserts
   the REST + WebSocket surface `../yagent-web` consumes. A failure here means a browser breaks.
 
@@ -71,7 +72,9 @@ Channel selection (`src/index.ts`): CLI starts if `--cli` is passed, or there's 
 
 - **ESM + NodeNext.** All relative imports must use the `.js` extension even though the source is `.ts` (e.g. `import { config } from './config.js'`). This is required by `module: node16` — omitting it breaks the build.
 - **Config is centralized** in `src/config.ts` (env via `dotenv`). Read config from there; don't touch `process.env` elsewhere.
-- **The LLM is OpenAI-only by design** (`src/llm.ts` is the single swap point). `OPENAI_BASE_URL` lets you point at any OpenAI-compatible endpoint (e.g. OpenRouter). Messages and tools use the raw `openai` SDK types throughout. Voice transcription (`src/voice.ts`) is a *separate* OpenAI client/config (`VOICE_API_*`), because `OPENAI_BASE_URL` may point at a chat-only provider that doesn't serve `/audio/transcriptions`.
+- **`src/llm.ts` is the single swap point**, and as of `new-core/pi` the engine underneath it is [`@earendil-works/pi-ai`](https://github.com/earendil-works/pi) (version **pinned**, not `^` — it is pre-1.0). `OPENAI_API_KEY` + `OPENAI_BASE_URL` still point at any OpenAI-compatible endpoint; the provider is registered by hand in `src/llm/providers.ts` rather than taken from pi's catalog, which is what keeps that contract and what makes adding Azure / Bedrock / llama.cpp one more `createProvider` call. **Messages and tools stay OpenAI-shaped everywhere above `llm.ts`** — `.sessions/*.json`, `agent.ts`'s `messages[]`, all 32 tools' JSON Schema — so the swap needed no data migration and no tool changes; the translation is `src/llm/adapters.ts`. `complete()` and `completeStreaming()` return a normalized `LlmResult` (`res.message`, `res.usage.inputTokens`), **not** a raw `ChatCompletion`. See `DESIGN-new-core-pi.md` and `HANDOFF-2026-08-29-pi.md`. Voice transcription (`src/voice.ts`) is a *separate* OpenAI client/config (`VOICE_API_*`), because `OPENAI_BASE_URL` may point at a chat-only provider that doesn't serve `/audio/transcriptions`.
+  - **Every call streams now**, whether or not `ENABLE_STREAMING` is on — pi is stream-first, so a non-streaming completion is just a stream consumed to the end. `ENABLE_STREAMING` controls only whether `llm:delta` events are emitted. A fake endpoint that ignores the `stream` flag will therefore break every test that uses it.
+  - **`src/llm/sniff.ts`** recovers the two non-standard OpenRouter fields pi's parser discards — the serving `provider` (upstream) and `usage.cost` — by tee-ing the response body. Without it the ledger loses both its only explanation for a bill that moves and its only cache-aware cost figure.
 
 ## Architecture: the agent loop
 

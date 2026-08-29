@@ -50,7 +50,7 @@ export async function judge(
   );
   const costUSD = await meterCompletion(sessionKey, judgeModel(), res);
 
-  const raw = res.choices[0]?.message?.content ?? '';
+  const raw = res.message.content ?? '';
   try {
     const json = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '') as Partial<GeoVerdict>;
     const verdict: GeoVerdict = {

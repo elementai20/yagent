@@ -1,4 +1,4 @@
-import type OpenAI from 'openai';
+import type { LlmResult } from '../llm.js';
 import { llmProvider, meterLlm } from '../usage/meter.js';
 
 /** Provider/key the GEO job bills against (all probes route via the configured endpoint). */
@@ -18,7 +18,7 @@ export const GEO_PROVIDER = llmProvider();
 export async function meterCompletion(
   sessionKey: string,
   model: string,
-  res: OpenAI.Chat.ChatCompletion,
+  res: LlmResult,
 ): Promise<number> {
   return meterLlm(res, { sessionKey, model, channelName: 'web' });
 }

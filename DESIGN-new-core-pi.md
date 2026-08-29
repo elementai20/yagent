@@ -1,7 +1,8 @@
 # DESIGN — `new-core/pi`：把 LLM 層換成 pi-ai
 
 > 分支：`new-core/pi`（從 `refactor/core` @ `d2fc943` 開出，帶著逐模型 provider pin 的未提交修改）
-> 狀態：**Phase -1（測試）與 Phase 0（計量收斂）已完成；`llm.ts` 還沒動**
+> 狀態：**Phase -1 / 0 / 1 已完成**，Phase 2 只剩 D6，Phase 3 已在 Phase 1 一併做掉。
+> 進度、實際做法與偏離設計的地方，看 [`HANDOFF-2026-08-29-pi.md`](HANDOFF-2026-08-29-pi.md) §4.1–§5。
 > 範圍：**只有 LLM 層**。auth／多使用者是另一條線，另一個分支，見 §9。
 
 ---
@@ -264,8 +265,17 @@ stream with a final AssistantMessage with stopReason 'error' and errorMessage."*
 再背景補一次 patch。這樣 `.usage/ledger.jsonl` 反而比現在更準（現在 streaming 路徑拿到的
 `usage.cost` 也不一定是最終結算值）。
 
-**已決定：一次做到 (c)。** 尚未查證的部分見 `HANDOFF-2026-08-29-pi.md` §6 ——
-`/api/v1/generation` 回什麼欄位、多久之後才有資料、要不要 auth，Phase 3 第一件事是先 curl 一次。
+**已決定：一次做到 (c)。**
+
+**⚠️ 後記（Phase 1 實作）：這一節的前提是錯的 —— 退化根本沒發生。**
+pi 只是在**解析**時丟掉這兩個欄位，它們還好端端地在 response body 裡。pi 允許每次請求帶
+自己的 `fetch`，所以 `src/llm/sniff.ts` 把 body `tee()` 開，一份給 pi、一份自己掃 SSE frame
+找 `provider` 與 `usage.cost`（約 60 行，不重新實作任何協定）。
+`UsageEntry.upstream` 與「gateway 回報成本優先」兩件事都沒退化，
+`tests/integration/usage-ledger.test.ts` 一個字沒改就綠，實打真 OpenRouter 也確認了。
+
+`/api/v1/generation?id=` 的回填仍然有價值 —— 那是**結算後**的權威成本，跟串流當下報的
+可能不同 —— 但它現在是加分項，不是修補。`LlmResult.responseId` 已經留著了。
 
 ### D4 — 計量先收斂成一支（Phase 0）
 
@@ -297,6 +307,8 @@ export async function meterLlm(
 那是這個 repo 最值錢的註解之一。
 
 **已決定：在這個分支上 commit（`e55d615`），並在 Phase 3 搬到 `compat.openRouterRouting`。**
+實際上提前到 Phase 1 —— `modelFor()` 反正要組出 `Model` 物件，pin 就順手填進去，
+`llm.ts` 的 `routing()` 同時刪掉。解析仍然留在 `config.ts`。
 
 ### D6 — `window.ts` 的模型目錄可以退休
 
@@ -316,17 +328,17 @@ pi 的 `Model` 物件**自己就帶 `contextWindow`**，而且涵蓋 20+ provide
 
 每一階段都要 `npm run build` 綠 **＋ 實際跑一遍**（repo 沒有測試框架，這是規矩）。
 
-| Phase | 內容 | 產出 | 估時 |
+| Phase | 內容 | 產出 | 狀態 |
 |---|---|---|---|
-| **-1** ✅ | **測試框架 + 重構範圍的整合測試**（vitest 63 個 + pytest 14 個，全綠） | `tests/`、`vitest.config.ts`、`tsconfig.tests.json`、npm scripts | 已完成 |
-| **0** ✅ | 計量收斂成 `meterLlm()`（**不含 pi**） | `src/usage/meter.ts`；六處變一處，順帶修好 GEO 的漂移 | 已完成 |
-| **1** | 裝 pi-ai、寫 `providers.ts` + `adapters.ts`、`llm.ts` 換內臟，**但只接 OpenRouter** | 現有行為完全等價 | 2 天 |
-| **2** | 七個呼叫點改讀新形狀；D2 `ensureUsable` 退休；D6 `window.ts` 瘦身 | 全線綠 | 1 天 |
-| **3** | D5 provider pin 搬到 `compat.openRouterRouting`；D3 的 `upstream` 回填 | 帳本回到現在的精度或更好 | 1–1.5 天 |
-| **4** | 接第二個 provider 證明價值：Azure OpenAI **或** 本機 llama.cpp | 地端故事有 demo | 1 天 |
-| **5** | 順手：`src/coding-agent/pi.ts`（spawn `pi --mode json`），跟 claude/codex/opencode 並排 | 多一個可選 harness | 0.5 天 |
+| **-1** | **測試框架 + 重構範圍的整合測試** | `tests/`、`vitest.config.ts`、`tsconfig.tests.json`、npm scripts | ✅ |
+| **0** | 計量收斂成 `meterLlm()`（**不含 pi**） | `src/usage/meter.ts`；六處變一處，順帶修好 GEO 的漂移 | ✅ |
+| **1** | 裝 pi-ai、寫 `providers.ts` + `adapters.ts`、`llm.ts` 換內臟，**但只接 OpenRouter** | 行為等價；vitest 84 + pytest 14 全綠；對真 OpenRouter 跑過 | ✅ |
+| **2** | 七個呼叫點改讀新形狀；D2 `ensureUsable` 退休；D6 `window.ts` 瘦身 | 前兩項隨 Phase 1 一起做掉（回傳型別一改就非做不可） | ⬜ 只剩 D6 |
+| **3** | D5 provider pin 搬到 `compat.openRouterRouting`；D3 的 `upstream` 回填 | D5 提前做了；D3 的**損失根本沒發生**，見下 | ✅ |
+| **4** | 接第二個 provider 證明價值：Azure OpenAI **或** 本機 llama.cpp | 地端故事有 demo | ⬜ **這是商業目的** |
+| **5** | 順手：`src/coding-agent/pi.ts`（spawn `pi --mode json`），跟 claude/codex/opencode 並排 | 多一個可選 harness | ⬜ |
 
-**合計 6–7 個工作天。** 這是我上一則說「1–2 週」的細節版，估在上緣。
+原估 6–7 個工作天，Phase -1 到 3 實際落在估的內緣。
 
 ---
 
@@ -335,7 +347,7 @@ pi 的 `Model` 物件**自己就帶 `contextWindow`**，而且涵蓋 20+ provide
 ### 8.1 自動（Phase -1 已建好）
 
 ```bash
-npm run test:all     # vitest 63 + tsc + pytest 14
+npm run test:all     # vitest 84 + tsc + pytest 14
 ```
 
 規則寫在 `tests/README.md`：`tests/integration/` 與 `tests/api/` 在換 pi 前後**必須原封不動地綠**。
@@ -364,7 +376,9 @@ npm run test:all     # vitest 63 + tsc + pytest 14
 
 ### 8.2 手動（自動測試證明不了「真的能用」）
 
-Phase 2 結束後照著跑一遍：
+Phase 1 收工時，第 5 項與第 7 項已經用 `dist/` 直接打真 OpenRouter 驗過
+（見 `HANDOFF-2026-08-29-pi.md` §4.1）：vision 正常，ledger 每個欄位齊全、
+`upstream` 與 gateway 成本都在。剩下的是 UI 那一側，Phase 2 結束後照著跑一遍：
 
 1. `npm run dev:cli`：一個會呼叫 2–3 個工具的請求，跑完。工具全部正常回值。
 2. `npm run dev:web` + 前端：**timeline 的 tool call／result 卡片正常渲染**

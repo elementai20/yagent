@@ -56,31 +56,11 @@ export function computeLlmCost(
   return (inputTokens / 1_000_000) * rate.inUSDPerM + (outputTokens / 1_000_000) * rate.outUSDPerM;
 }
 
-/** The non-standard fields an OpenAI-compatible gateway may attach to `usage`. */
-interface UsageWithCost {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  cost?: number;
-}
-
-/**
- * Cost of one LLM call, preferring what the gateway actually charged.
- *
- * The price-table calculation bills every input token at full rate, which is wrong
- * whenever prompt caching hits — and on this stack it hits hard: a measured turn
- * reported 9,480 input tokens of which 9,280 were cached, so the table overstated
- * that call by roughly 8×. For a system whose whole pitch is controllable cost, a
- * ledger that systematically over-reports is worse than no ledger.
- *
- * OpenRouter returns the real figure as `usage.cost`. Use it when present; fall
- * back to the table for providers that don't report one.
+/*
+ * `resolveLlmCost(pricing, model, usage)` used to live here: it preferred the gateway's
+ * own `usage.cost` over the table above and fell back to it otherwise. That priority
+ * did not go away, it moved — the gateway's figure is now read off the response in
+ * `llm/sniff.ts` and carried as `LlmUsage.costUSD`, so the choice is made in
+ * `usage/meter.ts`, the one module that owns the ledger. What is left here is the
+ * table, which is what `billing.json` is for.
  */
-export function resolveLlmCost(
-  pricing: Record<string, PriceRate>,
-  model: string,
-  usage: unknown,
-): number {
-  const u = usage as UsageWithCost | undefined;
-  if (u && typeof u.cost === 'number' && Number.isFinite(u.cost)) return u.cost;
-  return computeLlmCost(pricing, model, u?.prompt_tokens, u?.completion_tokens);
-}

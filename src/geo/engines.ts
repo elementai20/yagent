@@ -40,6 +40,6 @@ export async function probe(sessionKey: string, engine: GeoEngine, question: str
     engine.model,
   );
   const costUSD = await meterCompletion(sessionKey, engine.model, res);
-  const answer = res.choices[0]?.message?.content?.trim() ?? '';
+  const answer = res.message.content?.trim() ?? '';
   return { answer, costUSD };
 }

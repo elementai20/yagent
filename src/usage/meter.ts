@@ -1,6 +1,6 @@
-import type OpenAI from 'openai';
 import { config } from '../config.js';
-import { loadBilling, resolveLlmCost } from './billing.js';
+import type { LlmResult } from '../llm.js';
+import { computeLlmCost, loadBilling } from './billing.js';
 import { recordUsage } from './index.js';
 import type { UsageEntry } from './types.js';
 
@@ -48,15 +48,18 @@ export interface MeterContext {
  * error, it is a provider that didn't report (or a streamed call made without
  * `stream_options.include_usage`, which is a bug elsewhere).
  */
-export async function meterLlm(res: OpenAI.Chat.ChatCompletion, ctx: MeterContext): Promise<number> {
+export async function meterLlm(res: LlmResult, ctx: MeterContext): Promise<number> {
   if (!res.usage) return 0;
+  const usage = res.usage;
 
   const provider = llmProvider();
   const { pricing } = await loadBilling();
   // Prefer the number the gateway reports over the local price table: measured on this
   // stack, a turn reported 9,480 input tokens of which 9,280 were cached, so the table
-  // overstated that call ~8x.
-  const costUSD = resolveLlmCost(pricing, ctx.model, res.usage);
+  // overstated that call ~8x. The table bills every input token at full rate and cannot
+  // know about a cache hit, so for a system whose pitch is controllable cost, a ledger
+  // that systematically over-reports is worse than no ledger.
+  const costUSD = usage.costUSD ?? computeLlmCost(pricing, ctx.model, usage.inputTokens, usage.outputTokens);
 
   await recordUsage(
     {
@@ -67,12 +70,12 @@ export async function meterLlm(res: OpenAI.Chat.ChatCompletion, ctx: MeterContex
       provider,
       keyId: provider,
       model: ctx.model,
-      inputTokens: res.usage.prompt_tokens,
-      outputTokens: res.usage.completion_tokens,
-      cachedInputTokens: res.usage.prompt_tokens_details?.cached_tokens,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cachedInputTokens: usage.cachedInputTokens,
       // OpenRouter puts the serving upstream on the response as a non-standard field.
       // Without it a bill that moves 2.6x overnight has no explanation in the ledger.
-      upstream: (res as unknown as { provider?: string }).provider,
+      upstream: usage.upstream,
       costUSD,
     },
     { channel: ctx.channelName },

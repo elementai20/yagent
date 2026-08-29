@@ -384,29 +384,29 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
                 bus.emitEvent({ type: 'llm:delta', iteration: iterationNo, delta, ts: Date.now(), ...meta }),
               )
             : await complete(messages, tools, model);
-          const msg = response.choices[0].message;
+          const msg = response.message;
           messages.push(msg as Message);
 
           // Meter the orchestrator LLM call.
           if (response.usage) {
             await meterLlm(response, { sessionKey, model, channelName, roleId: role.id });
 
-            // Context meter. `prompt_tokens` IS how full the window was for this call —
+            // Context meter. `inputTokens` IS how full the window was for this call —
             // no tokenizer, no estimate. Emitted every iteration so a long turn visibly
             // fills the bar and the user can hand off before the provider refuses.
             const contextState = {
               sessionKey,
               model,
               contextWindow,
-              promptTokens: response.usage.prompt_tokens,
-              completionTokens: response.usage.completion_tokens,
-              totalTokens: response.usage.prompt_tokens + response.usage.completion_tokens,
+              promptTokens: response.usage.inputTokens,
+              completionTokens: response.usage.outputTokens,
+              totalTokens: response.usage.inputTokens + response.usage.outputTokens,
               iteration: iteration + 1,
               updatedAt: Date.now(),
             };
             await saveContextState(contextState);
             bus.emitEvent({ type: 'context:update', ...contextState, ts: Date.now(), ...meta });
-            lastPromptTokens = response.usage.prompt_tokens;
+            lastPromptTokens = response.usage.inputTokens;
           }
 
           // Parse each call's arguments ONCE, and treat malformed JSON as a recoverable

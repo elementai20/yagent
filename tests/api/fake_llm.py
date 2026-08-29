@@ -5,6 +5,12 @@ a real `node dist/index.js --web` process, reached over HTTP and WebSocket, exac
 `yagent-web` reaches it. That process needs somewhere to send LLM calls, so this is the
 Python twin of `tests/fakes/openai-server.ts`. It is deliberately smaller: contract
 tests here assert on the API surface, not on loop behaviour.
+
+It answers a request that asked to stream with SSE, and only a non-streaming request
+with a JSON document. Every LLM call this backend makes now streams — pi is
+stream-first, so `complete()` is a stream consumed to the end — and a client reading
+SSE out of a JSON body sees an empty stream, i.e. a turn that fails for a reason that
+has nothing to do with the API surface these tests are about.
 """
 
 from __future__ import annotations
@@ -26,12 +32,38 @@ class _Handler(BaseHTTPRequestHandler):
         self.server.requests.append(body)  # type: ignore[attr-defined]
         reply = self.server.replies.pop(0) if self.server.replies else "ok"  # type: ignore[attr-defined]
 
-        payload = {
+        model = body.get("model", "fake-model")
+        usage = {"prompt_tokens": 42, "completion_tokens": 7, "total_tokens": 49}
+        head = {
             "id": "chatcmpl-fake",
-            "object": "chat.completion",
+            "object": "chat.completion.chunk",
             "created": 1700000000,
-            "model": body.get("model", "fake-model"),
+            "model": model,
+            # OpenRouter's non-standard upstream attribution, which the ledger records.
             "provider": "DeepInfra",
+        }
+
+        if body.get("stream"):
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("cache-control", "no-cache")
+            self.end_headers()
+            frames = [
+                {**head, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]},
+                {**head, "choices": [{"index": 0, "delta": {"content": reply}, "finish_reason": None}]},
+                {**head, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                # What `stream_options: {include_usage: true}` buys.
+                {**head, "choices": [], "usage": usage},
+            ]
+            for frame in frames:
+                self.wfile.write(f"data: {json.dumps(frame)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return
+
+        payload = {
+            **head,
+            "object": "chat.completion",
             "choices": [
                 {
                     "index": 0,
@@ -39,7 +71,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "finish_reason": "stop",
                 }
             ],
-            "usage": {"prompt_tokens": 42, "completion_tokens": 7, "total_tokens": 49},
+            "usage": usage,
         }
         encoded = json.dumps(payload).encode()
         self.send_response(200)

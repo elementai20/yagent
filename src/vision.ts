@@ -70,5 +70,5 @@ export async function describeImage(opts: {
 
   await meterLlm(res, { sessionKey: opts.sessionKey, model, channelName: opts.channelName });
 
-  return res.choices[0]?.message?.content?.trim() ?? '(圖片無法轉述)';
+  return res.message.content?.trim() ?? '(圖片無法轉述)';
 }

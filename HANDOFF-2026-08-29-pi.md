@@ -13,23 +13,13 @@
 | | |
 |---|---|
 | 分支 | `new-core/pi`（從 `refactor/core` @ `d2fc943` 開出） |
-| 狀態 | Phase -1（測試）與 Phase 0（計量收斂）**已完成**；pi-ai **已安裝並 spike 驗過**；`src/llm.ts` **還沒動** |
-| 工作區 | 乾淨，七個 commit |
-| 檢查 | `npm run test:all` → vitest 71 + tsc + pytest 14，全綠；`npm run build` 綠 |
+| 狀態 | Phase -1 / 0 / **1 已完成**，而且**順手吃掉了 Phase 2 的大半與 Phase 3 的全部**（見 §5） |
+| 工作區 | 乾淨 |
+| 檢查 | `npm run test:all` → vitest **84** + tsc + pytest 14，全綠；`npm run build` 綠；`npm --prefix ../yagent-web run build` 綠 |
+| 實跑 | **對真的 OpenRouter 跑過**：純文字 / 串流 / tool call / vision 四條路徑，上游釘選有效，帳本欄位齊全（§4.1） |
 
-```bash
-git log --oneline d2fc943..HEAD
-9de7302 chore(pi): 裝上 @earendil-works/pi-ai 並用 spike 驗證設計假設
-4a64cfc refactor(usage): 六份重複的計量收斂成 meterLlm()
-1800036 chore: pnpm-workspace 的 allowBuilds 填上 esbuild: false
-8ea3fd1 docs: new-core/pi 的設計，以及 CLAUDE.md 補上測試指令
-37e1944 test: 建立測試框架 —— vitest 整合測試 + pytest API 契約層
-8465600 feat(config): billing.json 路徑可由 BILLING_FILE 覆寫
-e55d615 feat(llm): OpenRouter 上游釘選改成逐模型
-```
-
-**下一步是 Phase 1**：寫 `src/llm/providers.ts` + `src/llm/adapters.ts`，把 `src/llm.ts`
-的內臟換成 pi-ai，只接 OpenRouter，行為要完全等價。做法見 §5。
+**下一步是 Phase 2 的剩菜**：只剩 `window.ts` 瘦身（D6）。之後是 Phase 4（接第二個
+provider，這條線的商業目的）與 Phase 5（`coding-agent/pi.ts`）。細節見 §5.5。
 
 ---
 
@@ -101,14 +91,14 @@ llama.cpp router。**這是會持續流血、又跟產品價值無關的血，�
 
 Yale 2026-08-29：「一次做到位，都照你的建議」。
 
-| | 決定 |
-|---|---|
-| **D1** | 只留一條 LLM 程式碼路徑。`completeStreaming` 那段用 `index` 認 tool call 槽位的 chunk 重組（約 60 行）直接刪掉，`config.enableStreaming` 從此只控制「要不要發 `llm:delta`」 |
-| **D2** | `ensureUsable()` 退休，改檢查 `result.stopReason === 'error'`。**已實測不損失診斷力**（見 §4 F4） |
-| **D3** | 走 **(c)**：記 `responseId`，非同步打 OpenRouter `/api/v1/generation?id=` 回填帳本，同時拿回 `upstream` 與權威成本。不接受 (a) 的損失 |
-| **D4** | 計量先收斂成一支 `meterLlm()`（不含 pi）—— **已完成**，見 §3 |
-| **D5** | 逐模型 provider pin 的解析留在 `config.ts`，套用點搬到 `compat.openRouterRouting` |
-| **D6** | `window.ts` 的三層 fallback 退休，`contextWindow` 由 pi 的模型目錄供應，`MODEL_CONTEXT_TOKENS` 保留為最終覆寫 |
+| | 決定 | 現況 |
+|---|---|---|
+| **D1** | 只留一條 LLM 程式碼路徑。`completeStreaming` 那段用 `index` 認 tool call 槽位的 chunk 重組（約 60 行）直接刪掉，`config.enableStreaming` 從此只控制「要不要發 `llm:delta`」 | ✅ |
+| **D2** | `ensureUsable()` 退休，改檢查 `result.stopReason === 'error'`。**已實測不損失診斷力**（見 §4 F4） | ✅ |
+| **D3** | 走 **(c)**：記 `responseId`，非同步打 OpenRouter `/api/v1/generation?id=` 回填帳本，同時拿回 `upstream` 與權威成本。不接受 (a) 的損失 | ✅ 但**做法不同**：欄位還在 response body 裡，`llm/sniff.ts` 直接撿回來，沒有退化可補（§5.3） |
+| **D4** | 計量先收斂成一支 `meterLlm()`（不含 pi）—— **已完成**，見 §3 | ✅ |
+| **D5** | 逐模型 provider pin 的解析留在 `config.ts`，套用點搬到 `compat.openRouterRouting` | ✅ 提前到 Phase 1 |
+| **D6** | `window.ts` 的三層 fallback 退休，`contextWindow` 由 pi 的模型目錄供應，`MODEL_CONTEXT_TOKENS` 保留為最終覆寫 | ⬜ **唯一還沒做的** |
 
 ### 測試先行
 
@@ -139,7 +129,7 @@ Yale 手上未提交的工作，這次一併整理進來。原本是一份全域
 
 ### `37e1944` 測試框架
 
-**63 → 現在 71 個 vitest + 14 個 pytest。** 細節在 [`tests/README.md`](tests/README.md)，
+**63 → 71 → 現在 84 個 vitest + 14 個 pytest。** 細節在 [`tests/README.md`](tests/README.md)，
 這裡只講三個接手時一定會踩到的點：
 
 1. **假端點不是 mock。** `tests/fakes/openai-server.ts` 是真的 `http.Server`，回真的
@@ -156,6 +146,10 @@ Yale 手上未提交的工作，這次一併整理進來。原本是一份全域
 **規則：`tests/integration/` 與 `tests/api/` 在換 pi 前後必須原封不動地綠。**
 唯一允許改的是 `tests/unit/llm-wire.test.ts` 的**回應面**斷言（`complete()` 本來就要
 改回傳 `LlmResult`）；同檔案的**請求面**斷言不准改。
+
+Phase 1 守住了這條規則。**但兩個假端點（fixture，不是測試）改過** —— 每次呼叫都串流之後，
+「不管有沒有要求串流都回 JSON 文件」的假端點會讓 `kind: 'raw'` 那批測試靜默失去意義。
+理由與做法見 §5.4。
 
 ### `4a64cfc` 六份計量收斂成 `meterLlm()`
 
@@ -234,115 +228,142 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 
 ---
 
-## 5. Phase 1 怎麼下手
+## 4.1 對真的 OpenRouter 跑過（2026-08-29，Phase 1 收工）
 
-目標：`src/llm.ts` 換內臟，**只接 OpenRouter，行為完全等價**，71 個 vitest 除了
-`llm-wire` 的回應面斷言以外一個字都不准改。
+§6 原本列的第一條「pi 對真實 OpenRouter 端點沒跑過」已經關掉。用 build 出來的
+`dist/llm.js` 直接打 `.env` 裡真正的端點與 key（`minimax/minimax-m3`，
+`OPENROUTER_PROVIDER_ONLY=minimax/minimax-m3:DeepInfra`），四條路徑都通：
 
-### 5.1 `src/llm/providers.ts`（新增，~90 行）
-
-spike 驗過可用的最小形狀。重點是**自己註冊 provider**（不要用 pi 內建的
-`openrouterProvider()`），因為 pi 內建的會去讀 `OPENROUTER_API_KEY`，
-而 yagent 的慣例是 `OPENAI_API_KEY` 裝任何 key：
-
-```ts
-import { createModels, createProvider, type Model } from '@earendil-works/pi-ai';
-import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
-import { config } from '../config.js';
-
-const models = createModels();
-models.setProvider(
-  createProvider({
-    id: 'yagent',
-    name: 'yagent endpoint',
-    baseUrl: config.openaiBaseUrl || 'https://api.openai.com/v1',
-    auth: {
-      apiKey: {
-        name: 'yagent LLM key',
-        async resolve() {
-          return { auth: { apiKey: config.openaiApiKey }, source: 'config' };
-        },
-      },
-    },
-    models: [],                       // 手工建，不靠 catalog
-    api: openAICompletionsApi(),
-  }),
-);
-
-/** 一個 model id → 一個 pi Model。快取起來，每回合會問很多次。 */
-export function modelFor(id: string): Model<'openai-completions'> { /* ... */ }
-```
-
-`modelFor(id)` 要填的欄位（全是純資料）：
-`id / name / api:'openai-completions' / provider:'yagent' / baseUrl / reasoning /
-input:['text','image'] / cost / contextWindow / maxTokens / compat`。
-
-- `compat.openRouterRouting` ← `config.openrouterProviderOnly` 用 `pinsFor(id)` 算出來
-  的 `{ only: [...] }`（**D5 就是在這裡落地**，`llm.ts` 的 `routing()` 可以刪掉）
-- `contextWindow` ← 先查 pi 的 `OPENROUTER_MODELS` catalog，查不到再用 `config.modelContextTokens`
-  或一個保守預設（**D6 在這裡落地**）
-- `cost` 現在可以先填 0，因為成本仍然走 `resolveLlmCost`（billing.json + gateway 回報值）。
-  不要讓 pi 的 `calculateCost` 變成帳本的來源 —— 那會繞過 D3。
-
-### 5.2 `src/llm/adapters.ts`（新增，~140 行）
-
-四個函式，全部是純函式，**要有自己的單元測試**：
-
-| | 方向 | 注意 |
-|---|---|---|
-| `toPiMessages(messages)` | OpenAI → pi | `system` 抽出來當 `Context.systemPrompt`；`tool` → `{role:'toolResult', toolCallId, toolName, content, isError:false}`；assistant 的 `tool_calls` → `{type:'toolCall', id, name, arguments: JSON.parse(...)}`；vision 的 `image_url` data URL → `{type:'image', data, mimeType}` |
-| `toPiTools(tools)` | OpenAI → pi | 幾乎是 identity：`{name, description, parameters}`，`parameters` 加 `as unknown as TSchema` |
-| `toOpenAiMessage(assistant)` | pi → OpenAI | `content` 陣列攤平成 `content: string \| null` + `tool_calls[]`，**`arguments` 要 `JSON.stringify`**（陷阱 2） |
-| `toLlmUsage(usage, res)` | pi → 我們 | **`inputTokens = input + cacheRead`**（陷阱 1）、`cachedInputTokens = cacheRead`、`outputTokens = output` |
-
-### 5.3 `src/llm.ts`（換內臟）
-
-對外形狀見 `DESIGN §5`（`LlmResult`）。兩支函式收斂成一條路徑：
-
-```ts
-async function run(messages, tools, model, onTextDelta?): Promise<LlmResult> {
-  const m = modelFor(model);
-  const ctx = toPiContext(messages, tools);
-  const stream = models.streamSimple(m, ctx);
-  let final;
-  for await (const ev of stream) {
-    if (ev.type === 'text_delta') onTextDelta?.(ev.delta);
-    if (ev.type === 'done' || ev.type === 'error') final = ev.message;
-  }
-  if (final.stopReason === 'error') throw new Error(`LLM upstream error: ${final.errorMessage}`);
-  return { message: toOpenAiMessage(final), usage: toLlmUsage(final.usage), contextWindow: m.contextWindow, stopReason: final.stopReason };
-}
-```
-
-`complete()` = `run(..., undefined)`，`completeStreaming()` = `run(..., onTextDelta)`。
-
-**驗收方式：`npm test` 必須綠，而且只有 `tests/unit/llm-wire.test.ts` 的回應面斷言
-被改過。** 任何 `tests/integration/` 的失敗都是重構改到了行為，先停下來想清楚。
-
-### 5.4 Phase 2 之後
-
-| Phase | 內容 |
+| 路徑 | 結果 |
 |---|---|
-| **2** | 七個 `complete()` 呼叫點改讀 `res.message` / `res.usage.inputTokens`；`ensureUsable` 退休；`window.ts` 瘦身（D6） |
-| **3** | D3 的 `responseId` 回填（背景打 `/api/v1/generation?id=`，patch 帳本那一筆） |
-| **4** | 接第二個 provider 證明價值：Azure OpenAI **或**本機 llama.cpp。這是整條線的**商業目的**，別跳過 |
-| **5** | `src/coding-agent/pi.ts`（spawn `pi --mode json`），跟 claude/codex/opencode 並排 |
+| `complete()` 純文字 | 正常，`contextWindow: 524288`（catalog 供應，不是 env） |
+| `completeStreaming()` + tool call | 正常，`stopReason: toolUse`，`arguments` 是合法 JSON 字串 |
+| vision（`describeImage`，4×4 PNG） | 正常轉成中文描述 —— §8.2 最擔心的那條 |
+| 帳本 | `upstream: DeepInfra`、`cachedInputTokens: 128`、`costUSD` 是 **gateway 回報值** |
 
-七個呼叫點：`agent.ts`（×2）、`triage.ts`、`vision.ts`、`context/compact.ts`、
-`rooms/orchestrator.ts`、`geo/{judge,synth,engines}.ts`（都走 `geo/meter.ts`）。
+一筆真實的 ledger entry（vision 那次）：
+
+```json
+{"sessionKey":"pi-smoke","provider":"openrouter","model":"minimax/minimax-m3",
+ "inputTokens":355,"outputTokens":82,"cachedInputTokens":128,
+ "upstream":"DeepInfra","costUSD":0.000160928}
+```
+
+**沒有一個欄位退化。** 上游釘選也真的釘住了（`upstream` 三次都是 DeepInfra）。
+沒有遇到 auth header / `HTTP-Referer` / `X-Title` 之類的 OpenRouter 慣例問題。
+
+---
+
+## 5. Phase 1 做了什麼（已完成）
+
+目標是「`src/llm.ts` 換內臟、行為完全等價」。結果比計畫多做了一些，因為**回傳型別一改，
+七個呼叫點就非改不可** —— 所以 Phase 2 的大半跟 Phase 3 的全部順手一起做掉了。
+
+### 5.1 新增的四個檔案
+
+| 檔案 | 做什麼 |
+|---|---|
+| `src/llm/providers.ts` | 自己註冊一個 pi provider（`id: 'yagent'`），`modelFor(id)` 手工組出 `Model`。**不用 pi 內建的 `openrouterProvider()`** —— 它讀 `OPENROUTER_API_KEY` 又寫死 openrouter.ai，而 yagent 的契約是 `OPENAI_API_KEY` + `OPENAI_BASE_URL` 打任何相容端點。Phase 4 接 Azure / llama.cpp 就是在這裡再加一個 `createProvider`。 |
+| `src/llm/adapters.ts` | OpenAI 形狀 ↔ pi 形狀，四個純函式，13 條單元測試（`tests/unit/llm-adapters.test.ts`）。 |
+| `src/llm/sniff.ts` | **pi 丟掉的兩個 OpenRouter 欄位撿回來**（見 5.3）。 |
+| `tests/unit/llm-adapters.test.ts` | 上面那 13 條。 |
+
+`modelFor` 有兩個欄位**刻意不吃 catalog 的值**，雖然 catalog 有：
+
+- **`reasoning` 一律 `false`。** catalog 說 m3 是 `true`，那會讓 pi 在 request body 加一個
+  `reasoning: {effort: ...}` 區塊。現在的請求沒有這東西，Phase 1 的契約就是 wire 不變。
+- **`cost` 一律 0。** 成本由 `usage/meter.ts` 決定（gateway 回報值優先，退回 `billing.json`）。
+  讓 pi 的價目表在這裡回答，等於憑空多出第二套計價規則。
+
+另外 `compat.supportsStore: false` —— pi 預設會塞一個 OpenAI 專屬的 `store: false`，
+這個 stack 從來沒送過，關掉才叫等價。
+
+### 5.2 `src/llm.ts`：一條路徑，60 行重組邏輯刪掉
+
+`complete()` 與 `completeStreaming()` 現在都走同一個 `run()`，差別只有有沒有給
+`onTextDelta`。**D1 落地**：那段用 `index` 認 tool call 槽位的 chunk 重組沒了，
+`ENABLE_STREAMING` 從此只控制「要不要發 `llm:delta`」。
+
+**D2 落地**：`ensureUsable()` 退休，改成檢查 `final.stopReason === 'error'`。
+
+⚠️ 但是有一件**設計文件沒預料到的事**，而且它會靜默地讓工具跑錯：
+
+> **pi 在串流過程中會「寬鬆解析」工具參數的 JSON**（`parseStreamingJson`），所以模型吐出
+> 壞掉的 `{"q": ` 到我們手上時，已經變成一個**看起來很合理的物件**。照 §4 陷阱 2 直接
+> `JSON.stringify` 回去，`agent.ts` 就會解析成功、然後**帶著憑空生出來的參數去執行工具**。
+
+修法：從 `toolcall_delta` 事件把**模型真正吐出來的原文**依 `contentIndex` 累起來
+（5 行，不是 60 行 —— pi 已經幫我們認好槽位了），`toOpenAiMessage` 優先用原文。
+壞掉的 JSON 就還是壞的，`agent.ts` 既有的「把 parse error 當成該次呼叫的結果餵回去讓模型重試」
+那條路才活著 —— 也就是 `tests/integration/agent-loop.test.ts` 釘的那條。
+順帶：`.sessions/` 存的 `arguments` 字串跟換之前 byte-identical。
+
+### 5.3 `src/llm/sniff.ts`：D3 的損失沒有發生
+
+DESIGN §6 D3 說「`upstream` 與 gateway 回報成本會退化，走 (c) 事後回填」。
+實際上不用等 —— **pi 只是在解析時丟掉了這兩個欄位，它們還在 response body 裡。**
+
+pi 每次請求都可以帶自己的 `fetch`，所以 `createSniffer()` 把 response body `tee()` 開，
+一份給 pi、一份自己讀，掃 SSE frame 找 `provider` 與 `usage.cost`。**不重新實作任何協定** ——
+SSE 分幀、tool call 組裝、錯誤處理全部還是 pi 的事。約 60 行。
+
+於是 `UsageEntry.upstream` 與「gateway 回報成本優先於價目表」兩件事**完全沒退化**，
+`tests/integration/usage-ledger.test.ts` 與 `meter.test.ts` 一個字沒改就綠。
+
+`/api/v1/generation?id=` 的回填仍然有價值（那是**結算後**的權威成本，跟串流當下回報的
+可能不同），但它現在是「錦上添花」而不是「修補退化」。`LlmResult.responseId` 已經留著了。
+
+**D5 也在這一輪落地**（本來排 Phase 3）：`modelFor` 反正要組 `Model`，pin 就直接填進
+`compat.openRouterRouting`，`llm.ts` 的 `routing()` 刪掉。解析仍在 `config.ts`。
+
+### 5.4 兩個假端點改了（測試檔一個字沒改）
+
+**規則守住了**：`tests/integration/` 與 `tests/api/` 的**測試**全部原封不動地綠，
+`tests/unit/llm-wire.test.ts` 只動回應面斷言，請求面一個字沒動。
+
+但兩個 **fixture** 改了，理由是同一個：
+
+> pi 是 stream-first，所以**每一次呼叫都帶 `stream: true`**。兩個假端點原本不管有沒有
+> 要求串流，都回 JSON 文件。SSE 解析器讀 JSON 文件會看到「空的串流」，於是每個
+> `kind: 'raw'` 的測試都不再測到它想測的東西（而是測到「串流沒有 finish_reason」）。
+
+所以 `tests/fakes/openai-server.ts` 與 `tests/api/fake_llm.py` 現在都會**看 `stream` 旗標**：
+要串流就回 SSE。這是把假端點修得更像真的 gateway，不是把測試改鬆
+—— 真的 OpenRouter 在 200 之後遇到上游失敗，就是用 `data: {"error": ...}` 報的。
+
+### 5.5 剩下什麼
+
+| Phase | 內容 | 狀態 |
+|---|---|---|
+| **2** | 七個呼叫點改讀 `res.message` / `res.usage.inputTokens` | ✅ 型別一改就非做不可，已完成 |
+| **2** | D2 `ensureUsable` 退休 | ✅ 已完成 |
+| **2** | D6 `window.ts` 瘦身 | ⬜ **唯一剩下的 Phase 2 工作** |
+| **3** | D5 pin 搬到 `compat.openRouterRouting` | ✅ 已完成（5.3） |
+| **3** | D3 `upstream` / 成本回填 | ✅ 損失沒發生（5.3）；`/api/v1/generation` 回填變成可選 |
+| **4** | 接第二個 provider（Azure **或** llama.cpp） | ⬜ **這是整條線的商業目的，別跳過** |
+| **5** | `src/coding-agent/pi.ts`（spawn `pi --mode json`） | ⬜ 順手 0.5 天 |
+
+**D6 怎麼做**：`LlmResult.contextWindow` 已經在回傳值裡了（`modelFor` 從 catalog 拿，
+`MODEL_CONTEXT_TOKENS` 覆寫）。`window.ts` 的 `getContextWindow()`、那個打
+openrouter.ai `/api/v1/models` 的 6 小時快取、跟 `FALLBACK_WINDOWS` 對照表都可以刪，
+改成 `agent.ts` 直接用 `response.contextWindow`。
+⚠️ `tests/integration/context-meter.test.ts` 有三條直接測 `getContextWindow()` 的，
+那三條會需要改 —— **它們測的是要被刪掉的函式，不是行為**，所以是允許的；
+同檔案裡測 `context:update` 事件與 `.context/` 落地的那幾條不准動。
 
 ---
 
 ## 6. 沒驗證的事（照實記，別當成已知可用）
 
-- **pi 對真實 OpenRouter 端點沒跑過。** spike 全程打的是自家假端點。第一次接真的
-  可能會遇到 auth header、`HTTP-Referer`/`X-Title` 之類的 OpenRouter 慣例問題。
-- **`/api/v1/generation?id=` 的回填（D3）完全沒試過。** 連那個端點回什麼欄位、
-  多久之後才有資料、要不要 auth，都還沒查。Phase 3 第一件事是先 curl 一次。
-- **`npm run dev:cli` / web UI 從頭到尾沒跑過**（這一輪只跑自動測試）。
-  Phase 2 結束後一定要照 `DESIGN §8.2` 手動走一遍，特別是**貼圖片**那條路徑。
+- **`npm run dev:cli` / web UI 仍然沒有從頭到尾跑過。** Phase 1 只做到「用 `dist/` 直接呼叫
+  `complete()` / `describeImage()` 打真端點」（§4.1）。還沒走過的是 UI 那一側：
+  timeline 的 tool call 卡片、context 儀表的百分比、壓縮、會議室。照 `DESIGN §8.2` 走。
+- **壓縮（compaction）沒有在真實長對話上跑過**，只有假端點的整合測試。
+- **`/api/v1/generation?id=` 完全沒試過**（現在是可選項，不是必要修補）。
 - **pytest 那層只在 macOS + Python 3.14 跑過**，用 `npx tsx` 起後端。CI 沒設。
 - GEO 的實際帳面差異沒量過（只知道方向：改採 gateway 回報值）。
+- **只驗過 OpenRouter 一個 provider。** Azure / Bedrock / llama.cpp 是 Phase 4 的事，
+  而那才是這條線存在的理由。
 
 ---
 
@@ -353,6 +374,15 @@ async function run(messages, tools, model, onTextDelta?): Promise<LlmResult> {
   會 404，但 `runTurn({roleId:'assistant'})` 會安靜地用預設角色跑完。
   寫 pytest 時被咬過一次，測試已改用 `pm`。
 - **`config.ts` import 當下凍結 env**（見 §3）。
+- **pi 會寬鬆解析串流中的工具參數 JSON。** 壞掉的 `{"q": ` 到 `AssistantMessage` 上已經
+  變成一個看起來合理的物件，直接 `JSON.stringify` 回去就會**帶著憑空生出來的參數執行工具**。
+  `llm.ts` 從 `toolcall_delta` 累原文來擋這件事（§5.2）—— 動 `toOpenAiMessage` 時別把它拆了。
+- **pi 一律回傳 `usage` 物件，沒回報時是全 0**，而舊的 OpenAI SDK 是 `usage` 整個不存在。
+  「不存在」在下游是有意義的：`meterLlm` 不寫帳、`agent.ts` 不發 context 讀數。
+  `toLlmUsage` 用 `totalTokens <= 0` 還原這個語意。
+- **`models.stream()` 不是 `streamSimple()`。** 後者會自動塞
+  `max_completion_tokens: model.maxTokens`（還會依 context 夾擠），等於憑空替每個請求
+  加一個回應長度上限。要 wire 等價就得用前者。
 - **`tests/api/.venv` 要自己建**：`npm run test:api:setup`（已加進 `.gitignore`）。
 - **npm / pnpm 混用**：`node_modules` 底下 npm 與 pnpm 的標記都在。這一輪用的是 **npm**
   （`package-lock.json` 較新，文件也全是 npm）。別中途換。

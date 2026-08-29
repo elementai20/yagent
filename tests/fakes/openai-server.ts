@@ -39,6 +39,14 @@ export interface ScriptedToolCalls {
  * An arbitrary body at an arbitrary status. The case that matters:
  * HTTP 200 with an `error` body and no `choices`, which is how OpenRouter
  * reports an upstream failure.
+ *
+ * When the request asked to stream, the body is delivered as a single SSE frame
+ * rather than as a JSON document. That is not a convenience — it is what a gateway
+ * actually does: a request that asked for `text/event-stream` is answered with one,
+ * and an upstream failure OpenRouter cannot report any other way once it has already
+ * sent 200 arrives as `data: {"error": ...}`. Handing a stream request a bare JSON
+ * body models nothing real, and an SSE parser reading it sees an empty stream, so the
+ * scenario each `raw` test means to set up would quietly stop being tested.
  */
 export interface ScriptedRaw {
   kind: 'raw';
@@ -226,7 +234,17 @@ export async function startFakeLlm(): Promise<FakeLlm> {
       }
 
       if (next.kind === 'raw') {
-        res.writeHead(next.status ?? 200, { 'content-type': 'application/json' });
+        const status = next.status ?? 200;
+        // A non-200 stays a plain JSON body: an HTTP-level failure never reaches the
+        // point of streaming, and the client is expected to read the status.
+        if (parsed.stream && status === 200) {
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+          res.write(`data: ${JSON.stringify(next.body)}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        res.writeHead(status, { 'content-type': 'application/json' });
         res.end(JSON.stringify(next.body));
         return;
       }

@@ -4,7 +4,7 @@
 
 ```
 tests/
-  unit/          vitest — 單一模組的合約（目前只有 llm-wire）
+  unit/          vitest — 單一模組的合約（llm-wire：線上契約；llm-adapters：形狀轉換）
   integration/   vitest — 迴圈的可觀察行為：回傳值、bus 事件、磁碟狀態、下一次送出去的 request
   api/           pytest — 真的把後端跑起來，用 HTTP + WebSocket 打，就像 yagent-web 那樣
   fakes/         假的 OpenAI 端點（TS 版）
@@ -13,7 +13,7 @@ tests/
 ```
 
 ```bash
-npm test              # vitest（約 2 秒，63 個）
+npm test              # vitest（約 4 秒，84 個）
 npm run test:watch    # vitest watch
 npm run test:types    # tsc --noEmit，連 tests/ 一起檢查
 npm run test:api:setup  # 只要做一次：建 venv 裝 pytest
@@ -60,13 +60,24 @@ provider 與 keyId，`llm.ts` 的釘選也是同一個判斷。放在路徑裡�
 |---|---|
 | `integration/` | 換 pi 前後**必須原封不動地綠**。要改才過，就是重構改到了行為 |
 | `api/` | 同上。這層失敗代表瀏覽器也會壞 |
-| `unit/llm-wire.test.ts` | 唯一的例外。`complete()` 預計改回傳正規化的 `LlmResult`（DESIGN §5），所以裡面的**回應面**斷言會在 Phase 2 一起改。**請求面**的斷言不會改 |
+| `unit/llm-wire.test.ts` | 唯一的例外。`complete()` 改回傳正規化的 `LlmResult`（DESIGN §5），所以裡面的**回應面**斷言在 Phase 1 跟著改了。**請求面**的斷言沒動，也不准動 |
+| `fakes/` | 不是測試，是假端點。可以改，但只能往「更像真的 gateway」的方向改，而且要在註解裡寫清楚為什麼 |
+
+pi 換完之後，`integration/` 與 `api/` **確實一個字都沒改就綠了**。
+
+但兩個假端點改了：`fakes/openai-server.ts` 與 `api/fake_llm.py` 現在會**看 `stream` 旗標**，
+要求串流就回 SSE。因為 pi 是 stream-first，**每一次呼叫都帶 `stream: true`**，而原本的假端點
+不管三七二十一都回 JSON 文件 —— SSE 解析器讀 JSON 文件只會看到「空的串流」，於是每個
+`kind: 'raw'` 的案例都不再測到它想測的東西。真的 gateway 在 200 之後遇到上游失敗，
+就是用 `data: {"error": ...}` 報的，所以這是把假端點修得更像真的，不是把測試改鬆。
 
 ## 覆蓋到哪
 
 已覆蓋：agent 迴圈（工具呼叫、錯誤回饋、上限、advise 過濾）、session 持久化與
 tool_call 配對、usage 帳本（tokens／cache／upstream／成本來源）、預算閘（回合前與回合中）、
-context 儀表與窗口解析、壓縮（含切點安全）、串流、vision、triage、REST 與 WS 契約。
+context 儀表與窗口解析、壓縮（含切點安全）、串流、vision、triage、REST 與 WS 契約、
+以及 OpenAI ↔ pi 的形狀轉換（`unit/llm-adapters`：cache token 的加法、工具參數原文的保留、
+「provider 沒回報 usage」與「回報了 0」的差別）。
 
 尚未覆蓋：`delegate_to_role`、rooms 的 moderator 輪次、GEO、coding-agent 派工、
 sandbox 與 browser 工具。這些不在這次重構的動線上，但同一套 fixture 可以直接拿來寫。

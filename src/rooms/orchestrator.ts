@@ -60,7 +60,7 @@ async function pickSpeakers(room: Room, roles: Role[], userText: string): Promis
   // Meter the moderator call (attributed to the room session, no role).
   await meterLlm(res, { sessionKey: `room:${room.id}`, model: config.model, channelName: 'web' });
 
-  const raw = res.choices[0]?.message?.content ?? '';
+  const raw = res.message.content ?? '';
   try {
     const json = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '') as { speakers?: string[] };
     const picked = (json.speakers ?? []).filter((id) => room.participants.includes(id)).slice(0, MAX_SPEAKERS);

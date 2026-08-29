@@ -10,10 +10,10 @@ import { loadStack } from '../helpers/stack.js';
  * shape, `stream_options.include_usage` when streaming, and OpenRouter's `provider`
  * routing block when a pin is configured. Those must pass before and after the swap.
  *
- * The response-side assertions (`res.choices[0]...`) are the exception in this suite:
- * `complete()` is scheduled to return a normalized `LlmResult` instead of a raw
- * `ChatCompletion` (see DESIGN-new-core-pi.md §5), so *this file* is expected to be
- * edited at Phase 2. Nothing in `tests/integration/` is.
+ * The response-side assertions are the exception in this suite, and the only ones that
+ * changed in the pi swap: `complete()` now returns a normalized `LlmResult`
+ * (`res.message`, `res.usage.inputTokens`) instead of a raw `ChatCompletion` — see
+ * DESIGN-new-core-pi.md §5. Nothing in `tests/integration/` changed.
  */
 
 const TOOLS = [
@@ -119,10 +119,13 @@ describe('llm.ts — response handling', () => {
 
     const res = await llm.complete([{ role: 'user', content: 'q' }], []);
 
-    expect(res.choices[0].message.content).toBe('the answer');
-    expect(res.usage!.prompt_tokens).toBe(321);
-    expect(res.usage!.completion_tokens).toBe(45);
-    expect(res.usage!.prompt_tokens_details!.cached_tokens).toBe(100);
+    expect(res.message.content).toBe('the answer');
+    // `inputTokens` is `prompt_tokens`, cache hits included. pi reports the two
+    // separately (input 221 + cacheRead 100) and the adapter puts them back together;
+    // using its `input` unchanged would under-report the ledger and the meter alike.
+    expect(res.usage!.inputTokens).toBe(321);
+    expect(res.usage!.outputTokens).toBe(45);
+    expect(res.usage!.cachedInputTokens).toBe(100);
   });
 
   it('streams text deltas in order and assembles the full content', async () => {
@@ -134,7 +137,7 @@ describe('llm.ts — response handling', () => {
 
     expect(deltas.length).toBeGreaterThan(1);
     expect(deltas.join('')).toBe('abcdefghi');
-    expect(res.choices[0].message.content).toBe('abcdefghi');
+    expect(res.message.content).toBe('abcdefghi');
   });
 
   it('reassembles a tool call split across chunks, where only the first carries id and name', async () => {
@@ -149,7 +152,7 @@ describe('llm.ts — response handling', () => {
 
     const res = await llm.completeStreaming([{ role: 'user', content: 'q' }], TOOLS);
 
-    const calls = res.choices[0].message.tool_calls!;
+    const calls = res.message.tool_calls!;
     expect(calls).toHaveLength(2);
     expect(calls[0].id).toBe('call_a');
     expect(calls[0].function.name).toBe('read_file');
@@ -164,7 +167,7 @@ describe('llm.ts — response handling', () => {
 
     const res = await llm.completeStreaming([{ role: 'user', content: 'q' }], []);
 
-    expect((res as unknown as { provider?: string }).provider).toBe('Together');
+    expect(res.usage!.upstream).toBe('Together');
   });
 
   it('reports usage on a streamed response', async () => {
@@ -173,8 +176,8 @@ describe('llm.ts — response handling', () => {
 
     const res = await llm.completeStreaming([{ role: 'user', content: 'q' }], []);
 
-    expect(res.usage!.prompt_tokens).toBe(11);
-    expect(res.usage!.completion_tokens).toBe(22);
+    expect(res.usage!.inputTokens).toBe(11);
+    expect(res.usage!.outputTokens).toBe(22);
   });
 
   it('turns an HTTP 200 with an error body and no choices into a real error', async () => {

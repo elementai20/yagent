@@ -4,7 +4,7 @@ import { appendUsage, readUsage } from './ledger.js';
 import type { Budget, BudgetStatus, UsageEntry } from './types.js';
 
 export type { UsageEntry, Budget, BudgetStatus, KeyAccount, BillingConfig } from './types.js';
-export { loadBilling, computeLlmCost, resolveLlmCost } from './billing.js';
+export { loadBilling, computeLlmCost } from './billing.js';
 export { readUsage, summarize } from './ledger.js';
 
 const DAY_MS = 86_400_000;

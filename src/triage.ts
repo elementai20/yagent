@@ -133,7 +133,7 @@ export async function triageTask(opts: {
       roleId: opts.roleId,
     });
 
-    const raw = res.choices[0]?.message?.content ?? '';
+    const raw = res.message.content ?? '';
     const json = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '') as {
       difficulty?: string;
       reason?: string;

@@ -125,7 +125,7 @@ export async function compactHistory(opts: {
       roleId: opts.roleId,
     });
 
-    const summary = res.choices[0]?.message?.content?.trim();
+    const summary = res.message.content?.trim();
     if (!summary) return { messages: null, removed: 0, reason: 'summariser returned nothing' };
 
     // Carried as a `user` message rather than a second `system` one: not every
