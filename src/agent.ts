@@ -12,7 +12,7 @@ import { config } from './config.js';
 import { isAborting, clearAbort } from './abort.js';
 import { bus } from './events.js';
 import { triageTask, defaultTriage } from './triage.js';
-import { saveContextState } from './context/window.js';
+import { readContextState, saveContextState } from './context/window.js';
 import { compactHistory } from './context/compact.js';
 import type { ToolRegistry, ToolContext } from './tools/types.js';
 import type { Channel } from './channels/types.js';
@@ -253,15 +253,26 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     const model = opts.model ?? (triage.model || role.model || config.model);
     const maxIterations = opts.maxIterations ?? triage.maxIterations;
     const shellTimeoutMs = opts.shellTimeoutMs ?? triage.shellTimeoutMs;
-    // Denominator for the context meter, filled in from the first response — the model
-    // object knows its own window, so nothing has to be looked up (DESIGN §6 D6).
-    // Undefined for a model no catalog covers, which just means the UI shows tokens
-    // with no bar. It is only read alongside `lastPromptTokens`, which arrives on the
-    // same response, so there is no window in which one is known and the other isn't.
-    let contextWindow: number | undefined;
-    // Last reading, so the top of the loop can decide whether to compact before
-    // spending on the next call. Undefined until the first response comes back.
-    let lastPromptTokens: number | undefined;
+    // The context meter's two numbers: the model's window, and how full it was on the
+    // last call. The window comes off the model object rather than a lookup (D6), and
+    // the reading comes off the response — but the first response of *this* turn is not
+    // the first chance to know either, so both are seeded from the previous turn.
+    //
+    // Seeded from `.context/<key>.json`, and that is not an optimisation. Both of these
+    // used to start `undefined` every turn, which made the compaction check at the top
+    // of iteration 1 unconditionally false — and a turn that answers without calling a
+    // tool never reaches an iteration 2. So a session that grows the way chats actually
+    // grow, one short turn at a time, never compacted at all: it just got bigger until
+    // the provider refused. The meter already persists this reading for the UI; reading
+    // it back is the whole fix.
+    // Only when the previous turn ran the same model: the reading is a token count and
+    // travels fine, but the *denominator* does not — a session whose last turn went
+    // through the vision model (524288) would otherwise judge this turn against that
+    // window instead of its own (204800), and decide not to compact when it should.
+    const previous = await readContextState(sessionKey);
+    const carried = previous?.model === model ? previous : undefined;
+    let contextWindow: number | undefined = carried?.contextWindow;
+    let lastPromptTokens: number | undefined = carried?.promptTokens;
 
     // Attribute orchestrator spend to a provider/key for budgeting.
     const provider = llmProvider();

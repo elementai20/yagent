@@ -85,6 +85,70 @@ describe('compactHistory', () => {
     expect(kept[0].role === 'user' || kept[0].role === 'assistant').toBe(true);
   });
 
+  /**
+   * Compaction has to survive the shape a chat actually has: many short turns, each
+   * one a single iteration.
+   *
+   * The trigger lives at the top of a loop iteration, which is the only point where
+   * the history is provably consistent. But the reading it tests — how full the window
+   * was on the last call — used to be a per-turn local that started `undefined`, so on
+   * iteration 1 the condition could not be true. A turn that answers in one iteration
+   * has no iteration 2. So a session that grows by short turns never compacted at all,
+   * however full it got, and just died when the provider refused.
+   *
+   * The reading survives the turn on disk (`.context/<key>.json`) because the meter
+   * already persists it for the UI. Seeding from there is what makes this pass.
+   */
+  it('compacts across turns, not only inside one long turn', async () => {
+    const { runTurn, bus, ToolRegistry } = await loadStack({
+      MODEL_CONTEXT_TOKENS: '10000',
+      COMPACT_AT_PCT: '0.5',
+    });
+    const cap = captureEvents(bus);
+
+    // Twelve single-iteration turns: no turn ever reaches an iteration 2, and each one
+    // reports a window that is already 80% full.
+    for (let i = 0; i < 12; i++) {
+      fakeLlm().enqueue({ text: `回答 ${i}`, usage: { prompt_tokens: 8000, completion_tokens: 50 } });
+    }
+    // The summary the compaction call itself will produce.
+    fakeLlm().enqueue({ text: '先前做過的事：回答了一串問題。' });
+
+    for (let i = 0; i < 12; i++) {
+      await runTurn(new ToolRegistry(), { sessionKey: 'cp-turns', text: `第 ${i} 個問題` });
+    }
+
+    expect(cap.ofType('context:compact').length).toBeGreaterThan(0);
+    cap.stop();
+  });
+
+  it('does not judge this turn against the window of a model it is not using', async () => {
+    // The reading carries across turns; the denominator must not. A session whose last
+    // turn ran the vision model (524288) would otherwise measure a 204800-window model
+    // against the bigger number and skip a compaction it needed.
+    const { runTurn, bus, ToolRegistry, readContextState } = await loadStack({
+      MODEL_CONTEXT_TOKENS: '10000',
+      COMPACT_AT_PCT: '0.5',
+    });
+
+    for (let i = 0; i < 12; i++) {
+      fakeLlm().enqueue({ text: `回答 ${i}`, usage: { prompt_tokens: 8000, completion_tokens: 50 } });
+    }
+    for (let i = 0; i < 12; i++) {
+      await runTurn(new ToolRegistry(), { sessionKey: 'cp-model', text: `第 ${i} 個問題` });
+    }
+    expect((await readContextState('cp-model'))!.model).toBe('test/model-a');
+
+    // Same session, different model: the carried reading must be ignored, so the first
+    // iteration has nothing to judge against and does not compact on stale numbers.
+    const cap = captureEvents(bus);
+    fakeLlm().enqueue({ text: 'ok', usage: { prompt_tokens: 10, completion_tokens: 5 } });
+    await runTurn(new ToolRegistry(), { sessionKey: 'cp-model', text: '換一個模型', model: 'test/model-b' });
+
+    expect(cap.ofType('context:compact')).toHaveLength(0);
+    cap.stop();
+  });
+
   it('keeps the full history when the summariser call fails', async () => {
     // Losing the transcript is worse than an oversized one.
     await loadStack();
