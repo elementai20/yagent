@@ -228,6 +228,28 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 
 ---
 
+## 4.2 §8.2 手動驗收的結果（2026-08-29 稍晚）
+
+| §8.2 | 結果 |
+|---|---|
+| 1 `dev:cli` 跑一個會用工具的請求 | ⚠️ 用 `dist/` 直接跑 `runTurn` 驗過（工具真的執行、檔案真的落地），但 `channels/cli.ts` 的 readline 那層沒跑 |
+| 2 web timeline 的 tool call／result 卡片 | ✅ `LOOP 1 write_file → done` / `LOOP 2 read_file → done` 正常渲染 |
+| 3 context 儀表的百分比 | ✅ 有百分比條 |
+| 4 壓縮 | ❌ **完全沒發生** → 查出跨回合永遠不觸發，已修（見 §5.7） |
+| 5 貼圖走 vision | ✅ §4.1 |
+| 6 會議室 | ✅ moderator 點三人、各講一次、transcript `user → engineer → ceo → qa` |
+| 7 比對 ledger | ✅ §4.1，沒有欄位退化 |
+| 8 兩邊 build | ✅ |
+
+第 4 項是這輪驗收唯一撈到的真 bug，而且**只有實際跑才會發現** ——
+71 條自動測試沒有一條測「跨回合」，因為它們都在一個回合裡呼叫 `compactHistory`。
+
+驗收過程還撈到兩件跟這條線無關、但更貴的事：
+`minimax/minimax-m3` 不做 tool calling（§7 地雷第一條），
+以及 m2.7 未釘上游時同一回合帳單擺盪 8 倍（`.env.example`）。
+
+---
+
 ## 4.1 對真的 OpenRouter 跑過（2026-08-29，Phase 1 收工）
 
 §6 原本列的第一條「pi 對真實 OpenRouter 端點沒跑過」已經關掉。用 build 出來的
@@ -343,6 +365,22 @@ SSE 分幀、tool call 組裝、錯誤處理全部還是 pi 的事。約 60 行�
 | **4** | 接第二個 provider（Azure **或** llama.cpp） | ⏸ **延後**（2026-08-29 Yale 拍板）：手上沒有 Azure 租戶也沒有 GPU 機器。這三個 backend 的價值全部是「對上某個端點的怪癖」，沒機器就只能盲寫。**留好的是縫不是實作** —— `src/llm/providers.ts` 的 `registerEndpoint()`，該用哪個 pi API 模組都寫在註解裡 |
 | **5** | `src/coding-agent/pi.ts`（spawn `pi --mode json`） | ⬜ 順手 0.5 天 |
 
+### 5.7 壓縮跨回合不會觸發（驗收時撈到，已修）
+
+`compact.ts` 的觸發點在迴圈每一圈的開頭 —— 那是唯一保證歷史一致的位置，選得對。
+錯的是判斷用的兩個數字（`contextWindow` / `lastPromptTokens`）都是**每回合重置**的
+區域變數，開頭是 `undefined`，所以第 1 圈條件恆為 false。而「不呼叫工具、直接回答」
+的回合根本沒有第 2 圈。
+
+→ **照聊天真正的形狀成長的 session（一次一個短回合）從來不會壓縮**，只會長到 provider 拒絕。
+
+修法是把讀數從 `.context/<key>.json` 讀回來 —— 儀表本來就在寫那個檔，存的正是
+「上一次呼叫時視窗有多滿」。分母（視窗）多一個條件：只有上一回合同一個模型才沿用，
+否則走過 vision 模型（524288）的 session 會拿那個視窗去量 204800 的模型。
+
+⚠️ 沒改的限制：`MIN_KEPT_MESSAGES=12` + `MIN_SUMMARISED_MESSAGES=6` 表示**少於 18 則
+一律不壓縮**。真實視窗（204800）下通常不是瓶頸，但「少數幾則超大工具結果」會撞到。
+
 ### 5.6 D6：`window.ts` 從 110 行剩 60 行
 
 `getContextWindow()`、那個打 openrouter.ai `/api/v1/models` 的 6 小時快取、
@@ -375,10 +413,9 @@ key 不會撞，所以兩份都查是安全的，而且代理 OpenAI 裸 id 的 
 
 ## 6. 沒驗證的事（照實記，別當成已知可用）
 
-- **`npm run dev:cli` / web UI 仍然沒有從頭到尾跑過。** Phase 1 只做到「用 `dist/` 直接呼叫
-  `complete()` / `describeImage()` 打真端點」（§4.1）。還沒走過的是 UI 那一側：
-  timeline 的 tool call 卡片、context 儀表的百分比、壓縮、會議室。照 `DESIGN §8.2` 走。
-- **壓縮（compaction）沒有在真實長對話上跑過**，只有假端點的整合測試。
+- **`npm run dev:cli` 的 REPL adapter 本身沒跑過。** `runTurn` 打真端點跑過很多次了，
+  但 `channels/cli.ts` 那層 readline 沒有。它很薄，風險低，但沒驗就是沒驗。
+  （web UI 那側已經驗完：timeline 的 tool call 卡片、ctx 百分比、會議室，見下。）
 - **`/api/v1/generation?id=` 完全沒試過**（現在是可選項，不是必要修補）。
 - **pytest 那層只在 macOS + Python 3.14 跑過**，用 `npx tsx` 起後端。CI 沒設。
 - GEO 的實際帳面差異沒量過（只知道方向：改採 gateway 回報值）。
