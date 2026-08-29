@@ -8,20 +8,35 @@
 
 ---
 
-## 0. 你在哪裡
+## 0. 你在哪裡（接手先讀這一節）
 
 | | |
 |---|---|
-| 分支 | `new-core/pi`（從 `refactor/core` @ `d2fc943` 開出） |
-| 狀態 | Phase -1 / 0 / **1 / 2 / 3 已完成**（Phase 1 順手吃掉了 Phase 2 的大半與 Phase 3 的全部，見 §5；D6 隨後補完，見 §5.6） |
+| 分支 | `new-core/pi`（從 `refactor/core` @ `d2fc943` 開出，16 個 commit） |
+| 狀態 | Phase **-1 / 0 / 1 / 2 / 3 / 5 完成**；**Phase 4 延後**（沒有 Azure 租戶也沒有 GPU，見 §5.5） |
 | 工作區 | 乾淨 |
-| 檢查 | `npm run test:all` → vitest **84** + tsc + pytest 14，全綠；`npm run build` 綠；`npm --prefix ../yagent-web run build` 綠 |
-| 實跑 | **對真的 OpenRouter 跑過**：純文字 / 串流 / tool call / vision 四條路徑，上游釘選有效，帳本欄位齊全（§4.1） |
+| 檢查 | `npm run test:all` → vitest **90** + tsc + pytest 14 全綠；兩邊 `build` 綠 |
+| 實跑 | 對真 OpenRouter 驗過純文字／串流／tool call／vision／壓縮／會議室（§4.1、§4.2） |
+| kg | `../.kg` 已更新到現況，**180 篇**、`GATE PASS`（§5.9） |
 
-**Phase 4 延後**（沒有 Azure 租戶／GPU 可測，見 §5.5），縫留在 `registerEndpoint()`。
-**下一步是 Phase 5**：`src/coding-agent/pi.ts`，跟 claude/codex/opencode 並排。
+**換 pi 這件事本身做完了。六個拍板決策 D1–D6 全部落地。**
 
----
+### ⚠️ 這台機器現在的狀態（不看會困惑）
+
+- **`.env` 的 `OPENAI_MODEL` 是 `minimax/minimax-m2.7`，不是 m3。** 這是 2026-08-29 改的，
+  因為 **m3 完全不做 tool calling**（§7 地雷第一條，這是這輪最貴的發現）。別改回去。
+- **`OPENROUTER_PROVIDER_ONLY` 現在釘兩個**：`m3:DeepInfra`（給 vision）＋`m2.7:AtlasCloud`（給主模型）。
+  m2.7 那條是 2026-08-29 加的，未釘時同一回合帳單擺盪 8 倍。
+- **`pi` CLI 已全域安裝**（`@earendil-works/pi-coding-agent@0.84.4`），Phase 5 的 adapter 靠它。
+- backend 可能還跑在 `:3001`（`tsx watch`，改任何 `src/` 檔它會自己重啟並重讀 `.env`）；
+  前端 dev server 可能還在 `:3005`。
+
+### 接手可以做的三件事（我的建議順序）
+
+1. **auth + 多使用者**（另開分支）—— 這才是離商用最遠的一段，而且跟這條線不衝突。理由見 §1。
+2. **Phase 4**，等有 Azure 租戶或 GPU 機器再做。縫已經留在 `registerEndpoint()`。
+3. 小的：`channels/cli.ts` 的 readline 那層還沒實跑過（§6）；
+   `yagent-pro` / `yagent-pro-web` 兩個新 repo 還沒進 kg，`star-map-y/CLAUDE.md` 的目錄圖也沒提到它們。
 
 ## 1. 為什麼有這條線
 
@@ -228,28 +243,6 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 
 ---
 
-## 4.2 §8.2 手動驗收的結果（2026-08-29 稍晚）
-
-| §8.2 | 結果 |
-|---|---|
-| 1 `dev:cli` 跑一個會用工具的請求 | ⚠️ 用 `dist/` 直接跑 `runTurn` 驗過（工具真的執行、檔案真的落地），但 `channels/cli.ts` 的 readline 那層沒跑 |
-| 2 web timeline 的 tool call／result 卡片 | ✅ `LOOP 1 write_file → done` / `LOOP 2 read_file → done` 正常渲染 |
-| 3 context 儀表的百分比 | ✅ 有百分比條 |
-| 4 壓縮 | ❌ **完全沒發生** → 查出跨回合永遠不觸發，已修（見 §5.7） |
-| 5 貼圖走 vision | ✅ §4.1 |
-| 6 會議室 | ✅ moderator 點三人、各講一次、transcript `user → engineer → ceo → qa` |
-| 7 比對 ledger | ✅ §4.1，沒有欄位退化 |
-| 8 兩邊 build | ✅ |
-
-第 4 項是這輪驗收唯一撈到的真 bug，而且**只有實際跑才會發現** ——
-71 條自動測試沒有一條測「跨回合」，因為它們都在一個回合裡呼叫 `compactHistory`。
-
-驗收過程還撈到兩件跟這條線無關、但更貴的事：
-`minimax/minimax-m3` 不做 tool calling（§7 地雷第一條），
-以及 m2.7 未釘上游時同一回合帳單擺盪 8 倍（`.env.example`）。
-
----
-
 ## 4.1 對真的 OpenRouter 跑過（2026-08-29，Phase 1 收工）
 
 §6 原本列的第一條「pi 對真實 OpenRouter 端點沒跑過」已經關掉。用 build 出來的
@@ -273,6 +266,28 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 
 **沒有一個欄位退化。** 上游釘選也真的釘住了（`upstream` 三次都是 DeepInfra）。
 沒有遇到 auth header / `HTTP-Referer` / `X-Title` 之類的 OpenRouter 慣例問題。
+
+---
+
+## 4.2 §8.2 手動驗收的結果（2026-08-29 稍晚）
+
+| §8.2 | 結果 |
+|---|---|
+| 1 `dev:cli` 跑一個會用工具的請求 | ⚠️ 用 `dist/` 直接跑 `runTurn` 驗過（工具真的執行、檔案真的落地），但 `channels/cli.ts` 的 readline 那層沒跑 |
+| 2 web timeline 的 tool call／result 卡片 | ✅ `LOOP 1 write_file → done` / `LOOP 2 read_file → done` 正常渲染 |
+| 3 context 儀表的百分比 | ✅ 有百分比條 |
+| 4 壓縮 | ❌ **完全沒發生** → 查出跨回合永遠不觸發，已修（見 §5.7） |
+| 5 貼圖走 vision | ✅ §4.1 |
+| 6 會議室 | ✅ moderator 點三人、各講一次、transcript `user → engineer → ceo → qa` |
+| 7 比對 ledger | ✅ §4.1，沒有欄位退化 |
+| 8 兩邊 build | ✅ |
+
+第 4 項是這輪驗收唯一撈到的真 bug，而且**只有實際跑才會發現** ——
+71 條自動測試沒有一條測「跨回合」，因為它們都在一個回合裡呼叫 `compactHistory`。
+
+驗收過程還撈到兩件跟這條線無關、但更貴的事：
+`minimax/minimax-m3` 不做 tool calling（§7 地雷第一條），
+以及 m2.7 未釘上游時同一回合帳單擺盪 8 倍（`.env.example`）。
 
 ---
 
@@ -362,24 +377,20 @@ SSE 分幀、tool call 組裝、錯誤處理全部還是 pi 的事。約 60 行�
 | **2** | D6 `window.ts` 瘦身 | ✅ §5.6 |
 | **3** | D5 pin 搬到 `compat.openRouterRouting` | ✅ §5.3 |
 | **3** | D3 `upstream` / 成本回填 | ✅ 損失沒發生（§5.3）；`/api/v1/generation` 回填變成可選 |
-| **4** | 接第二個 provider（Azure **或** llama.cpp） | ⏸ **延後**（2026-08-29 Yale 拍板）：手上沒有 Azure 租戶也沒有 GPU 機器。這三個 backend 的價值全部是「對上某個端點的怪癖」，沒機器就只能盲寫。**留好的是縫不是實作** —— `src/llm/providers.ts` 的 `registerEndpoint()`，該用哪個 pi API 模組都寫在註解裡 |
-| **5** | `src/coding-agent/pi.ts`（spawn `pi --mode json`） | ⬜ 順手 0.5 天 |
+| **4** | 接第二個 provider（Azure **或** llama.cpp） | ⏸ **延後**：手上沒有租戶也沒有 GPU |
+| **5** | `src/coding-agent/pi.ts` | ✅ §5.8 |
 
-### 5.7 壓縮跨回合不會觸發（驗收時撈到，已修）
+**Phase 4 為什麼延後**（2026-08-29 Yale 拍板）：這三個 backend 的價值**全部**是「對上某個特定
+端點的怪癖」—— tool calling 的形狀、回不回 `finish_reason`、thinking 格式。沒有那台機器就只能
+盲寫，寫出來會是一份看起來完成、卻從沒跟它存在的理由講過話的程式碼。`src/coding-agent/codex.ts`
+已經是這種東西一份了（從沒對真 `codex` binary 跑過），一份夠了。
 
-`compact.ts` 的觸發點在迴圈每一圈的開頭 —— 那是唯一保證歷史一致的位置，選得對。
-錯的是判斷用的兩個數字（`contextWindow` / `lastPromptTokens`）都是**每回合重置**的
-區域變數，開頭是 `undefined`，所以第 1 圈條件恆為 false。而「不呼叫工具、直接回答」
-的回合根本沒有第 2 圈。
-
-→ **照聊天真正的形狀成長的 session（一次一個短回合）從來不會壓縮**，只會長到 provider 拒絕。
-
-修法是把讀數從 `.context/<key>.json` 讀回來 —— 儀表本來就在寫那個檔，存的正是
-「上一次呼叫時視窗有多滿」。分母（視窗）多一個條件：只有上一回合同一個模型才沿用，
-否則走過 vision 模型（524288）的 session 會拿那個視窗去量 204800 的模型。
-
-⚠️ 沒改的限制：`MIN_KEPT_MESSAGES=12` + `MIN_SUMMARISED_MESSAGES=6` 表示**少於 18 則
-一律不壓縮**。真實視窗（204800）下通常不是瓶頸，但「少數幾則超大工具結果」會撞到。
+**留的是縫不是實作**，而且**刻意不是 registry** —— 形狀猜錯了沒東西要拆：
+`registerEndpoint()` 把 baseUrl、憑證解析、以及 **pi 的 API 模組**都變成參數，
+所以第二個端點是「再呼叫一次」加上 `modelFor` 裡一個分支。該用哪個 API 模組
+（Azure 是 `azureOpenAIResponsesApi()` + `Model.api: 'azure-openai-responses'`、
+Bedrock 走 `bedrock-provider` 的 SigV4、llama.cpp 是同一模組配不同 `compat` 開關）
+都寫在那個函式的註解裡。**接手第一件事：單獨驗那個端點的 tool calling。**
 
 ### 5.6 D6：`window.ts` 從 110 行剩 60 行
 
@@ -411,12 +422,81 @@ key 不會撞，所以兩份都查是安全的，而且代理 OpenAI 裸 id 的 
 
 ---
 
+### 5.7 壓縮跨回合不會觸發（驗收時撈到，已修）
+
+`compact.ts` 的觸發點在迴圈每一圈的開頭 —— 那是唯一保證歷史一致的位置，選得對。
+錯的是判斷用的兩個數字（`contextWindow` / `lastPromptTokens`）都是**每回合重置**的
+區域變數，開頭是 `undefined`，所以第 1 圈條件恆為 false。而「不呼叫工具、直接回答」
+的回合根本沒有第 2 圈。
+
+→ **照聊天真正的形狀成長的 session（一次一個短回合）從來不會壓縮**，只會長到 provider 拒絕。
+
+修法是把讀數從 `.context/<key>.json` 讀回來 —— 儀表本來就在寫那個檔，存的正是
+「上一次呼叫時視窗有多滿」。分母（視窗）多一個條件：只有上一回合同一個模型才沿用，
+否則走過 vision 模型（524288）的 session 會拿那個視窗去量 204800 的模型。
+
+⚠️ 沒改的限制：`MIN_KEPT_MESSAGES=12` + `MIN_SUMMARISED_MESSAGES=6` 表示**少於 18 則
+一律不壓縮**。真實視窗（204800）下通常不是瓶頸，但「少數幾則超大工具結果」會撞到。
+
+### 5.8 Phase 5：`src/coding-agent/pi.ts`（已完成）
+
+spawn `pi -p --mode json`（`@earendil-works/pi-coding-agent@0.84.4`，`npm i -g` 裝的，
+跟 `pi-ai` 同版），加進 `factories` 就自動出現在 `/api/agents` 與角色設定 UI。
+這是 `src/llm.ts` 底下那顆引擎穿上自己的 harness。
+
+**這一份是對真 binary 跑出來的**，不是照 `--help` 寫的。差別在兩個 `--help` 不會講、
+而且會安靜出錯的地方：
+
+1. **失敗時 exit code 還是 0。** 模型不存在（400）跟 key 被拒（401）都 exit 0，
+   失敗只出現在串流裡：一則 `stopReason:'error'` 的 assistant 訊息帶 `errorMessage`。
+   信 `code === 0` 會把整個失敗的派工回報成「成功但沒有輸出」。
+2. **usage 是每一圈一份，不是整趟一份。** 叫了三次工具就有四則 assistant `message_end`，
+   各自只帶那一圈的數字。要累加，`usage.cost.total` 也要。
+
+實測（OpenRouter + m2.7，temp 目錄裡一個故意寫錯的 `calc.js`）：`read → edit → read`，
+檔案真的修好，`usage {inputTokens: 3717, outputTokens: 244}`、`costUSD 0.00156858`。
+兩種失敗也各驗一次。`-p` 模式下工具直接執行、沒有 approve 提示，所以不需要 `CLAUDE_YOLO` 那種旗標。
+`--no-session` 讓派工不要在目標 repo 留下 session 檔（transcript 是 orchestrator 的）。
+
+pi 的 NDJSON 是四個 harness 裡**最完整的** —— 每圈 token 數加上 provider 自己算的成本，
+所以 pi 的派工是唯一一個帳本欄位跟 orchestrator 呼叫一樣齊的。
+
+### 5.9 kg 更新（`../.kg`，180 篇，`GATE PASS`）
+
+範圍是「追到 backend 現況」：這條線的 9 篇，加上 kg 從沒涵蓋過的 `fa29907` 那輪
+（分流／vision／壓縮／context 儀表／計量收斂）與整套測試框架，共 27 篇新的、10 篇既有的更新。
+`broken=0 orphans=0 asym=0`，平均出連結 7.4。
+
+⚠️ **接手要知道的兩件事：**
+
+1. **`_meta/manifest.json` 的 `next_id` 會騙人。** 8/18–8/19 有人加了三篇筆記卻沒更新 manifest，
+   於是這輪照 `next_id` 發號**撞了三個 id，還重複發明了兩個已經存在的概念**
+   （`任務分流`、`Context 儀表與壓縮`）。已經收拾乾淨並**重生 manifest**（4443 個來源檔、
+   `next_id=183`），現在 `kg_inventory.py . --diff` 是 `changed=0 added=0`。
+   **下次開工前先跑一次 diff，不要只信 `next_id`；也要先掃一遍現有筆記標題再建名冊。**
+2. **`.kg` 是 dotfolder，Obsidian 看不到。** 人只能從 `~/Obsidian/kg/projects/star-map-y`
+   這個 symlink 進去（已建好）。在 Obsidian 外改過之後可能要 `Reload app without saving`。
+
+順手修掉三處文件漂移：`沒有測試框架` 整篇已經是假的（改寫成 `自動檢查綠不等於能跑`，
+14 個引用處逐句修，其中 8 處在說「這個 repo 沒有測試 runner」）、
+`Coding agent 三個後端` → `Coding agent 後端一覽`（現在四個）、
+`OpenRouter 上游不等價` 還指著我這輪刪掉的 `llm.ts` 的 `routing()`。
+
+剩一個 `FAT_NOTE`：`Agent Loop` 31 行（上限 30）。它是連結最多的 hub 之一，
+不想為了湊數字砍內容，留著。
+
+---
+
 ## 6. 沒驗證的事（照實記，別當成已知可用）
 
 - **`npm run dev:cli` 的 REPL adapter 本身沒跑過。** `runTurn` 打真端點跑過很多次了，
   但 `channels/cli.ts` 那層 readline 沒有。它很薄，風險低，但沒驗就是沒驗。
-  （web UI 那側已經驗完：timeline 的 tool call 卡片、ctx 百分比、會議室，見下。）
+  （web UI 那側已經驗完：timeline 的 tool call 卡片、ctx 百分比、會議室，見 §4.2。）
 - **`/api/v1/generation?id=` 完全沒試過**（現在是可選項，不是必要修補）。
+- **`pi` harness 只在 temp 目錄的玩具任務上跑過**，沒有真的派過一件工作，
+  也沒有跟 `dispatch_coding_task` 走完整條路（budgetGate → 派工 → 記帳）。
+- **`yagent-pro` / `yagent-pro-web` 兩個 repo 我完全沒讀過**，只知道它們存在。
+  kg 沒有它們，`star-map-y/CLAUDE.md` 的目錄圖也只寫四個目錄。
 - **pytest 那層只在 macOS + Python 3.14 跑過**，用 `npx tsx` 起後端。CI 沒設。
 - GEO 的實際帳面差異沒量過（只知道方向：改採 gateway 回報值）。
 - **只驗過 OpenRouter 一個 provider。** Azure / Bedrock / llama.cpp 是 Phase 4 的事，
