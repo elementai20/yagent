@@ -51,12 +51,30 @@ function redirectUri(req: http.IncomingMessage): string {
   return `${proto}://${req.headers.host ?? 'localhost'}/api/auth/google/callback`;
 }
 
-/** Where the browser lands after the handshake, success or failure. */
+/**
+ * Where the browser lands after the handshake, success or failure.
+ *
+ * Falls back to `WEB_ORIGIN` before falling back to `/`. Without that step, telling the
+ * server where the UI lives for CORS purposes and then forgetting AUTH_SUCCESS_REDIRECT
+ * drops the user on the *backend's* root after a sign-in that actually worked — in dev
+ * that is the "this port is the API, not the UI" notice, which reads like a failure and
+ * isn't one. Two variables for one fact, where one of them can imply the other.
+ */
 function appUrl(params?: Record<string, string>): string {
-  const base = config.authSuccessRedirect || '/';
+  const origin = config.webOrigin && config.webOrigin !== '*' ? config.webOrigin : '';
+  const base = config.authSuccessRedirect || origin || '/';
   if (!params) return base;
-  const q = new URLSearchParams(params).toString();
-  return base.includes('?') ? `${base}&${q}` : `${base}?${q}`;
+  // A bare origin has no path, so naive concatenation yields `http://host?x=1`. Browsers
+  // cope, but the Location header should be the URL the user would have typed.
+  try {
+    const u = new URL(base);
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    return u.toString();
+  } catch {
+    // Relative base ('/'), which URL() cannot parse without an origin.
+    const q = new URLSearchParams(params).toString();
+    return base.includes('?') ? `${base}&${q}` : `${base}?${q}`;
+  }
 }
 
 function redirect(res: http.ServerResponse, location: string) {

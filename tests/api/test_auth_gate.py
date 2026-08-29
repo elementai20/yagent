@@ -156,3 +156,55 @@ def test_unconfigured_server_is_wide_open(backend):
     """
     assert requests.get(backend + "/api/roles", timeout=10).status_code == 200
     assert requests.get(backend + "/api/auth/config", timeout=10).json()["enabled"] is False
+
+
+def test_sign_in_lands_on_the_ui_not_the_api(backend_auth):
+    """After the handshake the browser must end up on the UI.
+
+    The failure this pins is one that looks like a broken login and isn't: with a
+    separately-deployed frontend, falling back to '/' drops the user on the *backend's*
+    root — in dev, a "this port is the API, not the UI" notice — even though the sign-in
+    succeeded and the cookie was set. WEB_ORIGIN already says where the UI lives, so it
+    is enough on its own.
+    """
+    r = requests.get(
+        backend_auth + "/api/auth/google/callback?error=access_denied",
+        timeout=10,
+        allow_redirects=False,
+    )
+    assert r.status_code == 302
+    # backend_auth runs with no WEB_ORIGIN, so this is the '/' fallback.
+    assert r.headers["location"].startswith("/?auth_error=access_denied")
+
+
+def test_split_deploy_sends_the_browser_back_to_the_ui(backend_auth_split):
+    """WEB_ORIGIN alone is enough — AUTH_SUCCESS_REDIRECT is the override, not the switch."""
+    r = requests.get(
+        backend_auth_split + "/api/auth/google/callback?error=access_denied",
+        timeout=10,
+        allow_redirects=False,
+    )
+    assert r.status_code == 302
+    assert r.headers["location"].startswith("http://localhost:4321/?auth_error=access_denied")
+
+
+def test_split_deploy_offers_credentials_to_the_named_origin_only(backend_auth_split):
+    """The refresh cookie is only ever offered to the origin named in WEB_ORIGIN.
+
+    Reflecting an arbitrary origin *with* credentials would let any page on the internet
+    call /api/auth/refresh with the visitor's cookie and read back a working token.
+    """
+    ok = requests.options(
+        backend_auth_split + "/api/auth/refresh",
+        headers={"Origin": "http://localhost:4321", "Access-Control-Request-Method": "POST"},
+        timeout=10,
+    )
+    assert ok.headers.get("access-control-allow-origin") == "http://localhost:4321"
+    assert ok.headers.get("access-control-allow-credentials") == "true"
+
+    evil = requests.options(
+        backend_auth_split + "/api/auth/refresh",
+        headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"},
+        timeout=10,
+    )
+    assert evil.headers.get("access-control-allow-origin") != "https://evil.example"

@@ -66,6 +66,16 @@ def backend_auth(fake_llm):
     yield from _boot_backend(fake_llm, AUTH_ENV)
 
 
+@pytest.fixture(scope="session")
+def backend_auth_split(fake_llm):
+    """The gate on *and* a separately-deployed frontend (WEB_ORIGIN set).
+
+    The split deploy is where the cookie and redirect rules diverge from the monolith,
+    and where a misconfiguration looks like a broken login rather than a broken setting.
+    """
+    yield from _boot_backend(fake_llm, {**AUTH_ENV, "WEB_ORIGIN": "http://localhost:4321"})
+
+
 def _boot_backend(fake_llm, extra_env: dict[str, str]):
     port = _free_port()
     workspace = tempfile.mkdtemp(prefix="yagent-api-test-")
