@@ -2,7 +2,7 @@
   "name": "yagent-backend",
   "version": "0.1.0",
   "license": "Apache-2.0",
-  "description": "star-map-y backend — the agent network (derived from yagent)",
+  "description": "star-map-y backend \u2014 the agent network (derived from yagent)",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -15,7 +15,13 @@
     "build": "tsc",
     "start": "node dist/index.js --web",
     "web:dev": "npm --prefix ../yagent-web run dev",
-    "web:build": "npm --prefix ../yagent-web run build"
+    "web:build": "npm --prefix ../yagent-web run build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:api": "tests/api/.venv/bin/pytest -c tests/api/pytest.ini tests/api",
+    "test:api:setup": "python3 -m venv tests/api/.venv && tests/api/.venv/bin/pip install -q -r tests/api/requirements.txt",
+    "test:types": "tsc --noEmit -p tsconfig.tests.json",
+    "test:all": "npm run test && npm run test:types && npm run test:api"
   },
   "dependencies": {
     "discord.js": "^14.16.3",
@@ -30,6 +36,7 @@
     "@types/ws": "^8.5.12",
     "concurrently": "^9.1.0",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.7"
   }
 }

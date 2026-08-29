@@ -1,0 +1,13 @@
+{
+  "keys": [
+    { "id": "openrouter", "provider": "openrouter", "label": "OpenRouter (test)", "env": "OPENAI_API_KEY" }
+  ],
+  "budgets": [
+    { "id": "global", "scope": "global", "limitUSD": 1000, "periodDays": 30 }
+  ],
+  "pricing": {
+    "test/model-a": { "inUSDPerM": 1, "outUSDPerM": 2 },
+    "test/model-b": { "inUSDPerM": 10, "outUSDPerM": 20 },
+    "default": { "inUSDPerM": 0, "outUSDPerM": 0 }
+  }
+}

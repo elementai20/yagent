@@ -3,3 +3,8 @@ dist/
 .env
 workspace/
 .DS_Store
+
+# tests
+tests/api/.venv/
+tests/api/.pytest_cache/
+tests/api/__pycache__/
