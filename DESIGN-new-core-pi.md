@@ -1,7 +1,7 @@
 # DESIGN — `new-core/pi`：把 LLM 層換成 pi-ai
 
 > 分支：`new-core/pi`（從 `refactor/core` @ `d2fc943` 開出，帶著逐模型 provider pin 的未提交修改）
-> 狀態：**Phase -1 / 0 / 1 已完成**，Phase 2 只剩 D6，Phase 3 已在 Phase 1 一併做掉。
+> 狀態：**Phase -1 / 0 / 1 / 2 / 3 已完成**。剩 Phase 4（接第二個 provider）與 Phase 5。
 > 進度、實際做法與偏離設計的地方，看 [`HANDOFF-2026-08-29-pi.md`](HANDOFF-2026-08-29-pi.md) §4.1–§5。
 > 範圍：**只有 LLM 層**。auth／多使用者是另一條線，另一個分支，見 §9。
 
@@ -322,6 +322,17 @@ pi 的 `Model` 物件**自己就帶 `contextWindow`**，而且涵蓋 20+ provide
 **已決定：一起做。** 而且已查證 pi 的 OpenRouter catalog（333 個模型）涵蓋現用的
 `minimax/minimax-m3`（`contextWindow: 524288`）與 m2.5／m2.7，所以這條路直接成立。
 
+**後記（Phase 2 實作）：** 做了，`window.ts` 從 ~110 行剩 ~60，只負責存讀數。
+解析搬到 `llm/providers.ts` 的 `contextWindowFor()`，同時查 OpenRouter 與 OpenAI 兩份
+catalog（前者 id 都有 `/`，後者都是裸 id，key 不會撞），所以裸 `gpt-4o-mini` 也照樣解得出來。
+`.env` 沒設 `MODEL_CONTEXT_TOKENS` 的實機環境，換前換後 m3 都是 524288 —— 分母沒變。
+
+⚠️ **有一件事確實變差**，照實記：舊的第二層是**現撈** openrouter.ai，比這份 code 新的模型
+也解得出來；catalog 則凍結在釘死的 pi 版本。比 pi 0.84.4 新的模型會讀成 unknown
+（UI 顯示 token 數但沒有百分比條），`MODEL_CONTEXT_TOKENS` 是當下的一行解法。
+另外查表從 prefix regex 改成精確 id，所以 `gpt-5-something` 不再繼承 `gpt-5` 的窗口 ——
+猜錯的分母是個安靜的錯誤百分比，寧可不猜。
+
 ---
 
 ## 7. 實作階段
@@ -333,7 +344,7 @@ pi 的 `Model` 物件**自己就帶 `contextWindow`**，而且涵蓋 20+ provide
 | **-1** | **測試框架 + 重構範圍的整合測試** | `tests/`、`vitest.config.ts`、`tsconfig.tests.json`、npm scripts | ✅ |
 | **0** | 計量收斂成 `meterLlm()`（**不含 pi**） | `src/usage/meter.ts`；六處變一處，順帶修好 GEO 的漂移 | ✅ |
 | **1** | 裝 pi-ai、寫 `providers.ts` + `adapters.ts`、`llm.ts` 換內臟，**但只接 OpenRouter** | 行為等價；vitest 84 + pytest 14 全綠；對真 OpenRouter 跑過 | ✅ |
-| **2** | 七個呼叫點改讀新形狀；D2 `ensureUsable` 退休；D6 `window.ts` 瘦身 | 前兩項隨 Phase 1 一起做掉（回傳型別一改就非做不可） | ⬜ 只剩 D6 |
+| **2** | 七個呼叫點改讀新形狀；D2 `ensureUsable` 退休；D6 `window.ts` 瘦身 | 前兩項隨 Phase 1 一起做掉（回傳型別一改就非做不可），D6 隨後 | ✅ |
 | **3** | D5 provider pin 搬到 `compat.openRouterRouting`；D3 的 `upstream` 回填 | D5 提前做了；D3 的**損失根本沒發生**，見下 | ✅ |
 | **4** | 接第二個 provider 證明價值：Azure OpenAI **或** 本機 llama.cpp | 地端故事有 demo | ⬜ **這是商業目的** |
 | **5** | 順手：`src/coding-agent/pi.ts`（spawn `pi --mode json`），跟 claude/codex/opencode 並排 | 多一個可選 harness | ⬜ |

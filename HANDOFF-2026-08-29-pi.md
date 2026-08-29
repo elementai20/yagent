@@ -13,13 +13,14 @@
 | | |
 |---|---|
 | 分支 | `new-core/pi`（從 `refactor/core` @ `d2fc943` 開出） |
-| 狀態 | Phase -1 / 0 / **1 已完成**，而且**順手吃掉了 Phase 2 的大半與 Phase 3 的全部**（見 §5） |
+| 狀態 | Phase -1 / 0 / **1 / 2 / 3 已完成**（Phase 1 順手吃掉了 Phase 2 的大半與 Phase 3 的全部，見 §5；D6 隨後補完，見 §5.6） |
 | 工作區 | 乾淨 |
 | 檢查 | `npm run test:all` → vitest **84** + tsc + pytest 14，全綠；`npm run build` 綠；`npm --prefix ../yagent-web run build` 綠 |
 | 實跑 | **對真的 OpenRouter 跑過**：純文字 / 串流 / tool call / vision 四條路徑，上游釘選有效，帳本欄位齊全（§4.1） |
 
-**下一步是 Phase 2 的剩菜**：只剩 `window.ts` 瘦身（D6）。之後是 Phase 4（接第二個
-provider，這條線的商業目的）與 Phase 5（`coding-agent/pi.ts`）。細節見 §5.5。
+**下一步是 Phase 4：接第二個 provider（Azure OpenAI 或本機 llama.cpp）。**
+那是整條線的商業目的 —— 到目前為止只證明了「換得掉」，還沒證明「換了有用」。
+之後是 Phase 5（`coding-agent/pi.ts`，順手 0.5 天）。細節見 §5.5。
 
 ---
 
@@ -98,7 +99,7 @@ Yale 2026-08-29：「一次做到位，都照你的建議」。
 | **D3** | 走 **(c)**：記 `responseId`，非同步打 OpenRouter `/api/v1/generation?id=` 回填帳本，同時拿回 `upstream` 與權威成本。不接受 (a) 的損失 | ✅ 但**做法不同**：欄位還在 response body 裡，`llm/sniff.ts` 直接撿回來，沒有退化可補（§5.3） |
 | **D4** | 計量先收斂成一支 `meterLlm()`（不含 pi）—— **已完成**，見 §3 | ✅ |
 | **D5** | 逐模型 provider pin 的解析留在 `config.ts`，套用點搬到 `compat.openRouterRouting` | ✅ 提前到 Phase 1 |
-| **D6** | `window.ts` 的三層 fallback 退休，`contextWindow` 由 pi 的模型目錄供應，`MODEL_CONTEXT_TOKENS` 保留為最終覆寫 | ⬜ **唯一還沒做的** |
+| **D6** | `window.ts` 的三層 fallback 退休，`contextWindow` 由 pi 的模型目錄供應，`MODEL_CONTEXT_TOKENS` 保留為最終覆寫 | ✅ 見 §5.6（有一項照實記的退化） |
 
 ### 測試先行
 
@@ -335,21 +336,41 @@ SSE 分幀、tool call 組裝、錯誤處理全部還是 pi 的事。約 60 行�
 
 | Phase | 內容 | 狀態 |
 |---|---|---|
-| **2** | 七個呼叫點改讀 `res.message` / `res.usage.inputTokens` | ✅ 型別一改就非做不可，已完成 |
-| **2** | D2 `ensureUsable` 退休 | ✅ 已完成 |
-| **2** | D6 `window.ts` 瘦身 | ⬜ **唯一剩下的 Phase 2 工作** |
-| **3** | D5 pin 搬到 `compat.openRouterRouting` | ✅ 已完成（5.3） |
-| **3** | D3 `upstream` / 成本回填 | ✅ 損失沒發生（5.3）；`/api/v1/generation` 回填變成可選 |
+| **2** | 七個呼叫點改讀 `res.message` / `res.usage.inputTokens` | ✅ 型別一改就非做不可 |
+| **2** | D2 `ensureUsable` 退休 | ✅ |
+| **2** | D6 `window.ts` 瘦身 | ✅ §5.6 |
+| **3** | D5 pin 搬到 `compat.openRouterRouting` | ✅ §5.3 |
+| **3** | D3 `upstream` / 成本回填 | ✅ 損失沒發生（§5.3）；`/api/v1/generation` 回填變成可選 |
 | **4** | 接第二個 provider（Azure **或** llama.cpp） | ⬜ **這是整條線的商業目的，別跳過** |
 | **5** | `src/coding-agent/pi.ts`（spawn `pi --mode json`） | ⬜ 順手 0.5 天 |
 
-**D6 怎麼做**：`LlmResult.contextWindow` 已經在回傳值裡了（`modelFor` 從 catalog 拿，
-`MODEL_CONTEXT_TOKENS` 覆寫）。`window.ts` 的 `getContextWindow()`、那個打
-openrouter.ai `/api/v1/models` 的 6 小時快取、跟 `FALLBACK_WINDOWS` 對照表都可以刪，
-改成 `agent.ts` 直接用 `response.contextWindow`。
-⚠️ `tests/integration/context-meter.test.ts` 有三條直接測 `getContextWindow()` 的，
-那三條會需要改 —— **它們測的是要被刪掉的函式，不是行為**，所以是允許的；
-同檔案裡測 `context:update` 事件與 `.context/` 落地的那幾條不准動。
+### 5.6 D6：`window.ts` 從 110 行剩 60 行
+
+`getContextWindow()`、那個打 openrouter.ai `/api/v1/models` 的 6 小時快取、
+還有 `FALLBACK_WINDOWS` 那張手維護的 regex 表，全刪。`window.ts` 現在只剩它本來就該做的
+那一半：**把讀數存下來**，讓重新整理頁面不會空白。
+
+分母改由 `llm/providers.ts` 的 `contextWindowFor()` 回答，同時查 **OpenRouter 與 OpenAI
+兩份 catalog** —— 前者的 id 都有 `/`（`openai/gpt-4o-mini`），後者都是裸 id（`gpt-4o-mini`），
+key 不會撞，所以兩份都查是安全的，而且代理 OpenAI 裸 id 的 gateway 也解得出來。
+`agent.ts` 從「開回合前查一次」改成「從 `response.contextWindow` 讀」——
+它只跟 `lastPromptTokens` 一起被用，而那個本來就要等第一個回應，所以沒有時間差。
+
+實機比對：`.env` 沒設 `MODEL_CONTEXT_TOKENS`，m3 換前（現撈）換後（catalog）都是 **524288**。
+分母沒變，UI 的 ctx 條不會動。
+
+⚠️ **兩件事變差了，照實記：**
+
+1. **catalog 凍結在釘死的 pi 版本。** 舊的第二層是現撈 openrouter.ai，比這份 code 新的模型
+   也解得出來。現在比 pi `0.84.4` 新的模型會讀成 unknown（UI 顯示 token 數、沒有百分比條）。
+   `MODEL_CONTEXT_TOKENS` 是當下的一行解法；長期解法是 bump pi。
+2. **查表從 prefix regex 改成精確 id。** `gpt-5-something` 不再繼承 `gpt-5` 的窗口。
+   這個是刻意的 —— 猜錯的分母是一個安靜的錯誤百分比，比「沒有百分比」糟。
+
+`tests/integration/context-meter.test.ts` 的三條改了（**只有那三條**，而且它們測的是
+被刪掉的那個函式，不是行為）。同檔案測 `context:update` 事件與 `.context/` 落地的沒動。
+第三條順便改成端對端測：未知模型仍然發出讀數，只是沒有 `contextWindow` ——
+「token 數沒有進度條」而不是「儀表整個不見」。
 
 ---
 

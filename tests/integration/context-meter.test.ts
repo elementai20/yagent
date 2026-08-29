@@ -75,24 +75,49 @@ describe('context meter', () => {
   });
 });
 
+/**
+ * Where the denominator comes from.
+ *
+ * These three used to test `context/window.ts`'s `getContextWindow()` — env override,
+ * then a live 6-hourly fetch of openrouter.ai's model list, then a hand-maintained
+ * regex table. All of it is gone (DESIGN §6 D6): pi's `Model` carries `contextWindow`,
+ * so the answer is built in `llm/providers.ts` and rides back on every `LlmResult`.
+ * The rules being tested are the same three; only the module changed.
+ */
 describe('context window resolution', () => {
   it('honours the explicit override above everything else', async () => {
     await loadStack({ MODEL_CONTEXT_TOKENS: '123456' });
-    const { getContextWindow } = await import('../../src/context/window.js');
-    expect(await getContextWindow('anything/at-all')).toBe(123456);
+    const { modelFor } = await import('../../src/llm/providers.js');
+    expect(modelFor('anything/at-all').contextWindow).toBe(123456);
   });
 
-  it('falls back to the built-in table for known ids when nothing else answers', async () => {
-    // A non-OpenRouter base URL, so nothing reaches for a remote catalog.
+  it("reads a known model's window out of the catalog with nothing configured", async () => {
     await loadStack({ MODEL_CONTEXT_TOKENS: '0', OPENAI_BASE_URL: 'http://127.0.0.1:1/v1' });
-    const { getContextWindow } = await import('../../src/context/window.js');
-    expect(await getContextWindow('gpt-4o-mini')).toBe(128000);
-    expect(await getContextWindow('gpt-5-something')).toBe(400000);
+    const { modelFor } = await import('../../src/llm/providers.js');
+    // Bare OpenAI ids and namespaced OpenRouter ones both resolve, whatever the base
+    // URL says — the two catalogs' keys don't collide, so both are consulted.
+    expect(modelFor('gpt-4o-mini').contextWindow).toBe(128000);
+    expect(modelFor('gpt-5').contextWindow).toBe(400000);
+    // The model this stack actually runs. The old built-in table never knew it; the
+    // live fetch did, and this is what replaced that fetch.
+    expect(modelFor('minimax/minimax-m3').contextWindow).toBe(524288);
   });
 
-  it('returns undefined rather than inventing a denominator', async () => {
-    await loadStack({ MODEL_CONTEXT_TOKENS: '0', OPENAI_BASE_URL: 'http://127.0.0.1:1/v1' });
-    const { getContextWindow } = await import('../../src/context/window.js');
-    expect(await getContextWindow('some/unknown-model')).toBeUndefined();
+  it('leaves the window unset rather than inventing a denominator', async () => {
+    // ⚠️ Narrower than the old regex table on purpose: lookup is by exact id now, so
+    // `gpt-5-something` no longer inherits `gpt-5`'s window. A guessed denominator is
+    // a silently wrong percentage; `MODEL_CONTEXT_TOKENS` is the answer for an id no
+    // catalog knows.
+    const { runTurn, bus, ToolRegistry } = await loadStack({ MODEL_CONTEXT_TOKENS: '0' });
+    const cap = captureEvents(bus);
+    fakeLlm().enqueue({ text: 'x', usage: { prompt_tokens: 50, completion_tokens: 5 } });
+
+    await runTurn(new ToolRegistry(), { sessionKey: 'cm-4', text: 'go', model: 'some/unknown-model' });
+
+    const [update] = cap.ofType('context:update');
+    // The reading still happens — tokens with no bar, not a missing meter.
+    expect(update.promptTokens).toBe(50);
+    expect(update.contextWindow).toBeUndefined();
+    cap.stop();
   });
 });

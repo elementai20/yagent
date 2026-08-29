@@ -1,5 +1,6 @@
 import { createModels, createProvider, type Model } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
+import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
 import { OPENROUTER_MODELS } from '@earendil-works/pi-ai/providers/openrouter.models';
 import { config } from '../config.js';
 
@@ -44,8 +45,26 @@ models.setProvider(
   }),
 );
 
-/** pi's published OpenRouter catalog, keyed by model id. Read-only, and only for `contextWindow`. */
-const CATALOG = OPENROUTER_MODELS as unknown as Record<string, { contextWindow?: number; maxTokens?: number }>;
+type CatalogEntry = { contextWindow?: number; maxTokens?: number };
+
+/**
+ * pi's published model catalogs, keyed by model id. Read-only, and used only for
+ * `contextWindow` / `maxTokens` — never for `cost` or `compat` (see `modelFor`).
+ *
+ * Both are consulted regardless of which endpoint is configured, because their keys
+ * don't collide: every OpenRouter id is namespaced (`openai/gpt-4o-mini`) while
+ * OpenAI's are bare (`gpt-4o-mini`). Looking in both means a gateway that proxies
+ * OpenAI ids straight through still resolves.
+ */
+const CATALOGS = [OPENROUTER_MODELS, OPENAI_MODELS] as unknown as Record<string, CatalogEntry>[];
+
+function catalogEntry(id: string): CatalogEntry | undefined {
+  for (const catalog of CATALOGS) {
+    const hit = catalog[id];
+    if (hit) return hit;
+  }
+  return undefined;
+}
 
 /**
  * OpenRouter-only routing controls, attached per model.
@@ -84,18 +103,26 @@ function pinsFor(model: string): { only: string[] } | undefined {
 }
 
 /**
- * How big is this model's window?
+ * How big is this model's window? — the denominator of the context meter.
  *
  * `MODEL_CONTEXT_TOKENS` wins because it is the only answer available for an endpoint
- * nobody publishes a catalog for. Otherwise pi's OpenRouter catalog answers — it has
- * every model this stack currently runs (minimax m1/m2/m2.1/m2.5/m2.7/m3), so the
- * common case needs no configuration at all. `0` means "unknown": pi treats that as
- * "don't clamp", and the meter renders a token count with no percentage rather than
- * inventing a denominator.
+ * nobody publishes a catalog for. Otherwise pi's catalogs answer: they cover every
+ * model this stack currently runs (minimax m1/m2/m2.1/m2.5/m2.7/m3 at 524288, and the
+ * bare OpenAI ids), so the common case needs no configuration at all.
+ *
+ * This replaced a three-layer resolver in `context/window.ts` (env → a live fetch of
+ * openrouter.ai/api/v1/models cached 6h → a hand-maintained regex table). One thing
+ * genuinely got worse and is worth knowing: that fetch was *live*, so a model released
+ * after this code shipped still resolved, whereas these catalogs are frozen at the
+ * pinned pi version. A model newer than pi 0.84.4 therefore reads as unknown until pi
+ * is bumped — and `MODEL_CONTEXT_TOKENS` is the one-line fix in the meantime.
+ *
+ * `0` means unknown: pi reads it as "don't clamp", and the meter renders a token count
+ * with no percentage rather than inventing a denominator.
  */
 function contextWindowFor(id: string): number {
   if (config.modelContextTokens > 0) return config.modelContextTokens;
-  return CATALOG[id]?.contextWindow ?? 0;
+  return catalogEntry(id)?.contextWindow ?? 0;
 }
 
 const cache = new Map<string, Model<'openai-completions'>>();
@@ -132,7 +159,7 @@ export function modelFor(id: string): Model<'openai-completions'> {
     input: ['text', 'image'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: contextWindowFor(id),
-    maxTokens: CATALOG[id]?.maxTokens ?? 0,
+    maxTokens: catalogEntry(id)?.maxTokens ?? 0,
     compat: {
       // `store: false` is an OpenAI-only field pi adds by default. Nothing in this
       // stack has ever sent it; suppressing it keeps the wire identical.

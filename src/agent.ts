@@ -12,7 +12,7 @@ import { config } from './config.js';
 import { isAborting, clearAbort } from './abort.js';
 import { bus } from './events.js';
 import { triageTask, defaultTriage } from './triage.js';
-import { getContextWindow, saveContextState } from './context/window.js';
+import { saveContextState } from './context/window.js';
 import { compactHistory } from './context/compact.js';
 import type { ToolRegistry, ToolContext } from './tools/types.js';
 import type { Channel } from './channels/types.js';
@@ -253,9 +253,12 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     const model = opts.model ?? (triage.model || role.model || config.model);
     const maxIterations = opts.maxIterations ?? triage.maxIterations;
     const shellTimeoutMs = opts.shellTimeoutMs ?? triage.shellTimeoutMs;
-    // Denominator for the context meter. Resolved once per turn; the lookup itself is
-    // cached, and an unresolvable model just means the UI shows tokens with no bar.
-    const contextWindow = await getContextWindow(model);
+    // Denominator for the context meter, filled in from the first response — the model
+    // object knows its own window, so nothing has to be looked up (DESIGN §6 D6).
+    // Undefined for a model no catalog covers, which just means the UI shows tokens
+    // with no bar. It is only read alongside `lastPromptTokens`, which arrives on the
+    // same response, so there is no window in which one is known and the other isn't.
+    let contextWindow: number | undefined;
     // Last reading, so the top of the loop can decide whether to compact before
     // spending on the next call. Undefined until the first response comes back.
     let lastPromptTokens: number | undefined;
@@ -386,6 +389,8 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
             : await complete(messages, tools, model);
           const msg = response.message;
           messages.push(msg as Message);
+
+          contextWindow = response.contextWindow;
 
           // Meter the orchestrator LLM call.
           if (response.usage) {
