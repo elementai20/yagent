@@ -137,7 +137,7 @@ export const config = {
 
   // Coding-agent dispatch (the swappable sub-harness for heavy coding tasks).
   // claude = Claude Code; opencode = opencode (point at OpenRouter via OPENCODE_MODEL).
-  codingAgent: (process.env.CODING_AGENT ?? 'claude') as 'claude' | 'opencode' | 'codex',
+  codingAgent: (process.env.CODING_AGENT ?? 'claude') as 'claude' | 'opencode' | 'codex' | 'pi',
   codingAgentTimeoutMs: Number(process.env.CODING_AGENT_TIMEOUT_MS ?? 600000),
   claudeBin: process.env.CLAUDE_BIN ?? 'claude',
   claudeModel: process.env.CLAUDE_MODEL ?? '', // '' = harness default
@@ -160,6 +160,17 @@ export const config = {
   // a dispatch that landed in the wrong directory fails loudly instead of editing it.
   codexSkipGitCheck: process.env.CODEX_SKIP_GIT_CHECK === 'true',
   codexJson: process.env.CODEX_JSON === 'true',
+  // pi CLI (`@earendil-works/pi-coding-agent`) — the same engine `src/llm.ts` runs on,
+  // wearing its own harness. Its NDJSON is the richest of the four: per-turn token counts
+  // *and* the provider's own cost, so a pi dispatch is the only one whose ledger entry is
+  // as complete as an orchestrator call's.
+  piBin: process.env.PI_BIN ?? 'pi',
+  // pi wants provider and model separately, unlike opencode's single `provider/model`.
+  piProvider: process.env.PI_PROVIDER ?? 'openrouter',
+  piModel: process.env.PI_MODEL ?? '', // '' = pi's own default
+  // Its key. Empty falls through to whatever env var the provider already reads
+  // (OPENROUTER_API_KEY for the default provider), which is how the other harnesses work.
+  piApiKey: process.env.PI_API_KEY ?? '',
 
   // Shell sandbox: host (dev only) | docker | e2b
   shellBackend: (process.env.SHELL_BACKEND ?? 'host') as 'host' | 'docker' | 'e2b',
