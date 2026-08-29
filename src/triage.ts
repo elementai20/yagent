@@ -1,6 +1,6 @@
 import { complete } from './llm.js';
 import { config } from './config.js';
-import { recordUsage, loadBilling, resolveLlmCost } from './usage/index.js';
+import { meterLlm } from './usage/meter.js';
 
 /**
  * Task triage — one cheap LLM call, before the loop starts, that answers
@@ -126,27 +126,12 @@ export async function triageTask(opts: {
 
     // Triage is a real LLM call on a real key — meter it like any other, or the
     // ledger quietly under-reports every turn by one call.
-    if (res.usage) {
-      const provider = config.openaiBaseUrl.includes('openrouter') ? 'openrouter' : 'openai';
-      const { pricing } = await loadBilling();
-      await recordUsage(
-        {
-          ts: Date.now(),
-          sessionKey: opts.sessionKey,
-          roleId: opts.roleId,
-          source: 'llm',
-          provider,
-          keyId: provider,
-          model,
-          inputTokens: res.usage.prompt_tokens,
-          outputTokens: res.usage.completion_tokens,
-          cachedInputTokens: res.usage.prompt_tokens_details?.cached_tokens,
-          upstream: (res as unknown as { provider?: string }).provider,
-          costUSD: resolveLlmCost(pricing, model, res.usage),
-        },
-        { channel: opts.channelName },
-      );
-    }
+    await meterLlm(res, {
+      sessionKey: opts.sessionKey,
+      model,
+      channelName: opts.channelName,
+      roleId: opts.roleId,
+    });
 
     const raw = res.choices[0]?.message?.content ?? '';
     const json = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '') as {

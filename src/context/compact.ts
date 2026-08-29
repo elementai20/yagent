@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { complete } from '../llm.js';
 import { config } from '../config.js';
-import { recordUsage, loadBilling, resolveLlmCost } from '../usage/index.js';
+import { meterLlm } from '../usage/meter.js';
 
 type Message = OpenAI.Chat.ChatCompletionMessageParam;
 
@@ -118,27 +118,12 @@ export async function compactHistory(opts: {
       model,
     );
 
-    if (res.usage) {
-      const provider = config.openaiBaseUrl.includes('openrouter') ? 'openrouter' : 'openai';
-      const { pricing } = await loadBilling();
-      await recordUsage(
-        {
-          ts: Date.now(),
-          sessionKey: opts.sessionKey,
-          roleId: opts.roleId,
-          source: 'llm',
-          provider,
-          keyId: provider,
-          model,
-          inputTokens: res.usage.prompt_tokens,
-          outputTokens: res.usage.completion_tokens,
-          cachedInputTokens: res.usage.prompt_tokens_details?.cached_tokens,
-          upstream: (res as unknown as { provider?: string }).provider,
-          costUSD: resolveLlmCost(pricing, model, res.usage),
-        },
-        { channel: opts.channelName },
-      );
-    }
+    await meterLlm(res, {
+      sessionKey: opts.sessionKey,
+      model,
+      channelName: opts.channelName,
+      roleId: opts.roleId,
+    });
 
     const summary = res.choices[0]?.message?.content?.trim();
     if (!summary) return { messages: null, removed: 0, reason: 'summariser returned nothing' };

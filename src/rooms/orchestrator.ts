@@ -3,7 +3,7 @@ import { loadRoles } from '../roles/loader.js';
 import { runTurn } from '../agent.js';
 import { withSessionLock } from '../session.js';
 import { bus } from '../events.js';
-import { recordUsage, loadBilling, resolveLlmCost } from '../usage/index.js';
+import { meterLlm } from '../usage/meter.js';
 import { config } from '../config.js';
 import type { ToolRegistry } from '../tools/types.js';
 import type { Role } from '../roles/types.js';
@@ -58,26 +58,7 @@ async function pickSpeakers(room: Room, roles: Role[], userText: string): Promis
   );
 
   // Meter the moderator call (attributed to the room session, no role).
-  if (res.usage) {
-    const provider = config.openaiBaseUrl.includes('openrouter') ? 'openrouter' : 'openai';
-    const { pricing } = await loadBilling();
-    await recordUsage(
-      {
-        ts: Date.now(),
-        sessionKey: `room:${room.id}`,
-        source: 'llm',
-        provider,
-        keyId: provider,
-        model: config.model,
-        inputTokens: res.usage.prompt_tokens,
-        outputTokens: res.usage.completion_tokens,
-        cachedInputTokens: res.usage.prompt_tokens_details?.cached_tokens,
-        upstream: (res as unknown as { provider?: string }).provider,
-        costUSD: resolveLlmCost(pricing, config.model, res.usage),
-      },
-      { channel: 'web' },
-    );
-  }
+  await meterLlm(res, { sessionKey: `room:${room.id}`, model: config.model, channelName: 'web' });
 
   const raw = res.choices[0]?.message?.content ?? '';
   try {

@@ -1,37 +1,24 @@
 import type OpenAI from 'openai';
-import { config } from '../config.js';
-import { recordUsage, loadBilling, computeLlmCost } from '../usage/index.js';
+import { llmProvider, meterLlm } from '../usage/meter.js';
 
-/** Provider/key the GEO job bills against (all probes route via OpenRouter). */
-export const GEO_PROVIDER = config.openaiBaseUrl.includes('openrouter') ? 'openrouter' : 'openai';
+/** Provider/key the GEO job bills against (all probes route via the configured endpoint). */
+export const GEO_PROVIDER = llmProvider();
 
 /**
- * Meter one chat-completion the same way the room orchestrator does: read the
- * usage off the response, price it from billing.json, append to the ledger and
- * emit cost:update. Returns the USD cost so the caller can sum the run total.
- * Attributed to the `geo:<id>` session, no role (GEO is a job, not a role).
+ * Meter one GEO probe/judge/synth call. Attributed to the `geo:<id>` session with no
+ * role — GEO is a job, not a role.
+ *
+ * This used to be its own hand-rolled `UsageEntry`, and it had drifted: it dropped
+ * `cachedInputTokens` and `upstream`, and it priced from the local table
+ * (`computeLlmCost`) even when the gateway reported a real cost. Now it is the shared
+ * `meterLlm`, so a GEO run's ledger entries look like every other LLM call's — which
+ * also means its reported cost can now differ from before on any provider that reports
+ * one. That difference is the correction, not a regression.
  */
 export async function meterCompletion(
   sessionKey: string,
   model: string,
   res: OpenAI.Chat.ChatCompletion,
 ): Promise<number> {
-  if (!res.usage) return 0;
-  const { pricing } = await loadBilling();
-  const costUSD = computeLlmCost(pricing, model, res.usage.prompt_tokens, res.usage.completion_tokens);
-  await recordUsage(
-    {
-      ts: Date.now(),
-      sessionKey,
-      source: 'llm',
-      provider: GEO_PROVIDER,
-      keyId: GEO_PROVIDER,
-      model,
-      inputTokens: res.usage.prompt_tokens,
-      outputTokens: res.usage.completion_tokens,
-      costUSD,
-    },
-    { channel: 'web' },
-  );
-  return costUSD;
+  return meterLlm(res, { sessionKey, model, channelName: 'web' });
 }

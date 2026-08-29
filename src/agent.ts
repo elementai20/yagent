@@ -6,7 +6,8 @@ import { loadSkillSummaries, loadSkillBody } from './skills/loader.js';
 import { readIndex } from './knowledge/loader.js';
 import { getRole, loadRoles, resolvePersona } from './roles/loader.js';
 import type { Role } from './roles/types.js';
-import { budgetGate, recordUsage, loadBilling, resolveLlmCost, describeBudget } from './usage/index.js';
+import { budgetGate, describeBudget } from './usage/index.js';
+import { llmProvider, meterLlm } from './usage/meter.js';
 import { config } from './config.js';
 import { isAborting, clearAbort } from './abort.js';
 import { bus } from './events.js';
@@ -260,9 +261,8 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     let lastPromptTokens: number | undefined;
 
     // Attribute orchestrator spend to a provider/key for budgeting.
-    const provider = config.openaiBaseUrl.includes('openrouter') ? 'openrouter' : 'openai';
+    const provider = llmProvider();
     const keyId = provider;
-    const { pricing } = await loadBilling();
     const ctx: ToolContext = {
       sessionKey,
       workspaceDir: config.workspaceDir,
@@ -389,23 +389,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
 
           // Meter the orchestrator LLM call.
           if (response.usage) {
-            await recordUsage(
-              {
-                ts: Date.now(),
-                sessionKey,
-                roleId: role.id,
-                source: 'llm',
-                provider,
-                keyId,
-                model,
-                inputTokens: response.usage.prompt_tokens,
-                outputTokens: response.usage.completion_tokens,
-                cachedInputTokens: response.usage.prompt_tokens_details?.cached_tokens,
-                upstream: (response as unknown as { provider?: string }).provider,
-                costUSD: resolveLlmCost(pricing, model, response.usage),
-              },
-              { channel: channelName },
-            );
+            await meterLlm(response, { sessionKey, model, channelName, roleId: role.id });
 
             // Context meter. `prompt_tokens` IS how full the window was for this call —
             // no tokenizer, no estimate. Emitted every iteration so a long turn visibly

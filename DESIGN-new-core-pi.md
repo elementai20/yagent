@@ -1,7 +1,7 @@
 # DESIGN — `new-core/pi`：把 LLM 層換成 pi-ai
 
 > 分支：`new-core/pi`（從 `refactor/core` @ `d2fc943` 開出，帶著逐模型 provider pin 的未提交修改）
-> 狀態：**設計已拍板（§1）；Phase -1 測試框架已完成並全綠；`llm.ts` 還沒動**
+> 狀態：**Phase -1（測試）與 Phase 0（計量收斂）已完成；`llm.ts` 還沒動**
 > 範圍：**只有 LLM 層**。auth／多使用者是另一條線，另一個分支，見 §9。
 
 ---
@@ -278,7 +278,7 @@ pi 的 `Model` 物件**自己就帶 `contextWindow`**，而且涵蓋 20+ provide
 | Phase | 內容 | 產出 | 估時 |
 |---|---|---|---|
 | **-1** ✅ | **測試框架 + 重構範圍的整合測試**（vitest 63 個 + pytest 14 個，全綠） | `tests/`、`vitest.config.ts`、`tsconfig.tests.json`、npm scripts | 已完成 |
-| **0** | 計量收斂成 `meterLlm()`（**不含 pi**） | 可獨立 commit 的純重構，也是回退點 | 0.5 天 |
+| **0** ✅ | 計量收斂成 `meterLlm()`（**不含 pi**） | `src/usage/meter.ts`；六處變一處，順帶修好 GEO 的漂移 | 已完成 |
 | **1** | 裝 pi-ai、寫 `providers.ts` + `adapters.ts`、`llm.ts` 換內臟，**但只接 OpenRouter** | 現有行為完全等價 | 2 天 |
 | **2** | 七個呼叫點改讀新形狀；D2 `ensureUsable` 退休；D6 `window.ts` 瘦身 | 全線綠 | 1 天 |
 | **3** | D5 provider pin 搬到 `compat.openRouterRouting`；D3 的 `upstream` 回填 | 帳本回到現在的精度或更好 | 1–1.5 天 |
