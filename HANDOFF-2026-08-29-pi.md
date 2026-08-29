@@ -18,9 +18,8 @@
 | 檢查 | `npm run test:all` → vitest **84** + tsc + pytest 14，全綠；`npm run build` 綠；`npm --prefix ../yagent-web run build` 綠 |
 | 實跑 | **對真的 OpenRouter 跑過**：純文字 / 串流 / tool call / vision 四條路徑，上游釘選有效，帳本欄位齊全（§4.1） |
 
-**下一步是 Phase 4：接第二個 provider（Azure OpenAI 或本機 llama.cpp）。**
-那是整條線的商業目的 —— 到目前為止只證明了「換得掉」，還沒證明「換了有用」。
-之後是 Phase 5（`coding-agent/pi.ts`，順手 0.5 天）。細節見 §5.5。
+**Phase 4 延後**（沒有 Azure 租戶／GPU 可測，見 §5.5），縫留在 `registerEndpoint()`。
+**下一步是 Phase 5**：`src/coding-agent/pi.ts`，跟 claude/codex/opencode 並排。
 
 ---
 
@@ -341,7 +340,7 @@ SSE 分幀、tool call 組裝、錯誤處理全部還是 pi 的事。約 60 行�
 | **2** | D6 `window.ts` 瘦身 | ✅ §5.6 |
 | **3** | D5 pin 搬到 `compat.openRouterRouting` | ✅ §5.3 |
 | **3** | D3 `upstream` / 成本回填 | ✅ 損失沒發生（§5.3）；`/api/v1/generation` 回填變成可選 |
-| **4** | 接第二個 provider（Azure **或** llama.cpp） | ⬜ **這是整條線的商業目的，別跳過** |
+| **4** | 接第二個 provider（Azure **或** llama.cpp） | ⏸ **延後**（2026-08-29 Yale 拍板）：手上沒有 Azure 租戶也沒有 GPU 機器。這三個 backend 的價值全部是「對上某個端點的怪癖」，沒機器就只能盲寫。**留好的是縫不是實作** —— `src/llm/providers.ts` 的 `registerEndpoint()`，該用哪個 pi API 模組都寫在註解裡 |
 | **5** | `src/coding-agent/pi.ts`（spawn `pi --mode json`） | ⬜ 順手 0.5 天 |
 
 ### 5.6 D6：`window.ts` 從 110 行剩 60 行

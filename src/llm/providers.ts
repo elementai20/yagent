@@ -11,9 +11,34 @@ import { config } from '../config.js';
  * pi's resolves its key from `OPENROUTER_API_KEY` and hard-codes openrouter.ai as the
  * base URL, whereas yagent's contract — stated in CLAUDE.md and relied on by every
  * deployment — is that `OPENAI_API_KEY` + `OPENAI_BASE_URL` point at *any*
- * OpenAI-compatible endpoint. Registering the provider ourselves keeps that contract
- * and is also the exact shape Phase 4 needs for Azure / a customer's llama.cpp: one
- * more `createProvider` call, no change anywhere else.
+ * OpenAI-compatible endpoint. Registering the provider ourselves keeps that contract.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * **A second provider is where this file is going, and it is deliberately not here
+ * yet** (Azure OpenAI / Bedrock / a customer's llama.cpp — DESIGN Phase 4, deferred
+ * because there is no tenant and no GPU to test against; see CLAUDE.md). What is
+ * reserved is the *shape*, not a registry: `registerEndpoint()` below takes everything
+ * that differs between endpoints, so a second one is another call to it plus a branch
+ * in `modelFor` — no restructuring, and nothing to unwind if the shape turns out wrong.
+ *
+ * Concretely, when the resources exist:
+ *
+ * - **llama.cpp / vLLM / any self-hosted OpenAI-compatible server** — the same
+ *   `openAICompletionsApi()`, a different `baseUrl`, and whichever `compat` switches
+ *   that server needs (`supportsFinishReason`, `requiresToolResultName`,
+ *   `maxTokensField`, …). This is the cheap one; it is also the one that most needs a
+ *   real box, because those switches are exactly what you cannot guess.
+ * - **Azure OpenAI** — a different API module entirely:
+ *   `azureOpenAIResponsesApi()` from `@earendil-works/pi-ai/api/azure-openai-responses.lazy`,
+ *   and `Model.api: 'azure-openai-responses'`. That is why `api` is a parameter here
+ *   rather than a constant.
+ * - **Bedrock** — `@earendil-works/pi-ai/bedrock-provider`, SigV4 auth instead of a
+ *   bearer key, so it goes through `auth` rather than `apiKey.resolve`.
+ *
+ * ⚠️ Whatever gets added, verify tool calling on it *first* and separately. It is the
+ * thing that silently differs between endpoints, and this repo has already lost ten
+ * days to a model that could not do it (see `.env.example` on `OPENAI_MODEL`).
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 const PROVIDER_ID = 'yagent';
@@ -24,26 +49,48 @@ const baseUrl = config.openaiBaseUrl || DEFAULT_BASE_URL;
 
 export const models = createModels();
 
-models.setProvider(
-  createProvider({
-    id: PROVIDER_ID,
-    name: 'yagent endpoint',
-    baseUrl,
-    auth: {
-      apiKey: {
-        name: 'OPENAI_API_KEY',
-        async resolve() {
-          return { auth: { apiKey: config.openaiApiKey }, source: 'OPENAI_API_KEY' };
+/**
+ * Register one endpoint with pi. Everything that differs between endpoints is an
+ * argument, so the second one is a second call and not a rewrite.
+ */
+function registerEndpoint(opts: {
+  id: string;
+  name: string;
+  baseUrl: string;
+  /** How to get the credential. Bearer key today; Bedrock would resolve SigV4 here. */
+  resolveKey: () => string;
+  /** The pi API module. Azure would pass `azureOpenAIResponsesApi()` instead. */
+  api: Parameters<typeof createProvider>[0]['api'];
+}): void {
+  models.setProvider(
+    createProvider({
+      id: opts.id,
+      name: opts.name,
+      baseUrl: opts.baseUrl,
+      auth: {
+        apiKey: {
+          name: 'OPENAI_API_KEY',
+          async resolve() {
+            return { auth: { apiKey: opts.resolveKey() }, source: 'OPENAI_API_KEY' };
+          },
         },
       },
-    },
-    // Empty: we never look a model up by id in a catalog, we hand-build it below.
-    // pi is explicit that this is supported, and it is what lets an arbitrary
-    // self-hosted endpoint serve a model no catalog has ever heard of.
-    models: [],
-    api: openAICompletionsApi(),
-  }),
-);
+      // Empty: we never look a model up by id in a catalog, we hand-build it below.
+      // pi is explicit that this is supported, and it is what lets an arbitrary
+      // self-hosted endpoint serve a model no catalog has ever heard of.
+      models: [],
+      api: opts.api,
+    }),
+  );
+}
+
+registerEndpoint({
+  id: PROVIDER_ID,
+  name: 'yagent endpoint',
+  baseUrl,
+  resolveKey: () => config.openaiApiKey,
+  api: openAICompletionsApi(),
+});
 
 type CatalogEntry = { contextWindow?: number; maxTokens?: number };
 

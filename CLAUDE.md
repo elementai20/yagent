@@ -72,7 +72,7 @@ Channel selection (`src/index.ts`): CLI starts if `--cli` is passed, or there's 
 
 - **ESM + NodeNext.** All relative imports must use the `.js` extension even though the source is `.ts` (e.g. `import { config } from './config.js'`). This is required by `module: node16` — omitting it breaks the build.
 - **Config is centralized** in `src/config.ts` (env via `dotenv`). Read config from there; don't touch `process.env` elsewhere.
-- **`src/llm.ts` is the single swap point**, and as of `new-core/pi` the engine underneath it is [`@earendil-works/pi-ai`](https://github.com/earendil-works/pi) (version **pinned**, not `^` — it is pre-1.0). `OPENAI_API_KEY` + `OPENAI_BASE_URL` still point at any OpenAI-compatible endpoint; the provider is registered by hand in `src/llm/providers.ts` rather than taken from pi's catalog, which is what keeps that contract and what makes adding Azure / Bedrock / llama.cpp one more `createProvider` call. **Messages and tools stay OpenAI-shaped everywhere above `llm.ts`** — `.sessions/*.json`, `agent.ts`'s `messages[]`, all 32 tools' JSON Schema — so the swap needed no data migration and no tool changes; the translation is `src/llm/adapters.ts`. `complete()` and `completeStreaming()` return a normalized `LlmResult` (`res.message`, `res.usage.inputTokens`), **not** a raw `ChatCompletion`. See `DESIGN-new-core-pi.md` and `HANDOFF-2026-08-29-pi.md`. Voice transcription (`src/voice.ts`) is a *separate* OpenAI client/config (`VOICE_API_*`), because `OPENAI_BASE_URL` may point at a chat-only provider that doesn't serve `/audio/transcriptions`.
+- **`src/llm.ts` is the single swap point**, and as of `new-core/pi` the engine underneath it is [`@earendil-works/pi-ai`](https://github.com/earendil-works/pi) (version **pinned**, not `^` — it is pre-1.0). `OPENAI_API_KEY` + `OPENAI_BASE_URL` still point at any OpenAI-compatible endpoint; the provider is registered by hand in `src/llm/providers.ts` rather than taken from pi's catalog, which is what keeps that contract and what makes adding Azure / Bedrock / llama.cpp another `registerEndpoint()` call (deferred — see the note at the end of this file). **Messages and tools stay OpenAI-shaped everywhere above `llm.ts`** — `.sessions/*.json`, `agent.ts`'s `messages[]`, all 32 tools' JSON Schema — so the swap needed no data migration and no tool changes; the translation is `src/llm/adapters.ts`. `complete()` and `completeStreaming()` return a normalized `LlmResult` (`res.message`, `res.usage.inputTokens`), **not** a raw `ChatCompletion`. See `DESIGN-new-core-pi.md` and `HANDOFF-2026-08-29-pi.md`. Voice transcription (`src/voice.ts`) is a *separate* OpenAI client/config (`VOICE_API_*`), because `OPENAI_BASE_URL` may point at a chat-only provider that doesn't serve `/audio/transcriptions`.
   - **Every call streams now**, whether or not `ENABLE_STREAMING` is on — pi is stream-first, so a non-streaming completion is just a stream consumed to the end. `ENABLE_STREAMING` controls only whether `llm:delta` events are emitted. A fake endpoint that ignores the `stream` flag will therefore break every test that uses it.
   - **`src/llm/sniff.ts`** recovers the two non-standard OpenRouter fields pi's parser discards — the serving `provider` (upstream) and `usage.cost` — by tee-ing the response body. Without it the ledger loses both its only explanation for a bill that moves and its only cache-aware cost figure.
 
@@ -197,3 +197,22 @@ This repo doubles as **agent-os**: a trigger/orchestration layer that wraps a *s
    - **`smoke_check`** (`src/tools/smokeCheck.ts`) is how SA accepts a feature without reading code: it runs a whole checklist in one call (HTTP, or `mode:"page"` for rendered text) and reports status/body, with optional `expectStatus`/`expectContains` assertions. Its guard is an **allowlist** (`E2E_ALLOWED_ORIGINS`), the opposite of `browse`'s blocklist — acceptance targets are your own localhost/staging origins, exactly what browse blocks, so naming them keeps the opening narrow instead of reopening the private network.
 
 **Deferred (recorded, not built):** the workflow node-graph designer (the workflow cards). See `~/Documents/coding/ElementAI/agent-os/HANDOFF.md` (old tree) for the original design note.
+
+**Deferred — a second LLM provider (Azure OpenAI / Bedrock / local llama.cpp).** This is
+the *point* of putting pi under `src/llm.ts` (see `DESIGN-new-core-pi.md` §7 Phase 4) and
+it is still not built, for a plain reason: **there is no Azure tenant and no GPU box to
+test against**, and the whole value of these backends is compatibility with a specific
+endpoint's quirks — tool-calling shape, `finish_reason`, thinking format. Writing them
+blind would produce code that looks finished and has never spoken to the thing it exists
+for. `src/coding-agent/codex.ts` is already one of those (never run against a real
+`codex` binary) and one is enough.
+
+What *is* done is the seam: `registerEndpoint()` in `src/llm/providers.ts` takes the
+baseUrl, the credential resolver and the **pi API module** as arguments, so a second
+endpoint is another call plus a branch in `modelFor` — Azure needs
+`azureOpenAIResponsesApi()` and `Model.api: 'azure-openai-responses'`, Bedrock needs
+`@earendil-works/pi-ai/bedrock-provider` and SigV4 through `auth`, llama.cpp needs the
+same API module with different `compat` switches. The file names all three concretely.
+Pick this up when a tenant or a GPU actually exists — and **verify tool calling on the
+new endpoint first and separately**; it is what silently differs, and this repo has
+already lost ten days to a model that couldn't do it (`.env.example`, `OPENAI_MODEL`).

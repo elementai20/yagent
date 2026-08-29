@@ -1,7 +1,8 @@
 # DESIGN — `new-core/pi`：把 LLM 層換成 pi-ai
 
 > 分支：`new-core/pi`（從 `refactor/core` @ `d2fc943` 開出，帶著逐模型 provider pin 的未提交修改）
-> 狀態：**Phase -1 / 0 / 1 / 2 / 3 已完成**。剩 Phase 4（接第二個 provider）與 Phase 5。
+> 狀態：**Phase -1 / 0 / 1 / 2 / 3 已完成**；Phase 4 **延後**（沒有租戶／GPU 可測，理由見 §7），
+> 縫已經留在 `src/llm/providers.ts` 的 `registerEndpoint()`。
 > 進度、實際做法與偏離設計的地方，看 [`HANDOFF-2026-08-29-pi.md`](HANDOFF-2026-08-29-pi.md) §4.1–§5。
 > 範圍：**只有 LLM 層**。auth／多使用者是另一條線，另一個分支，見 §9。
 
@@ -346,10 +347,20 @@ catalog（前者 id 都有 `/`，後者都是裸 id，key 不會撞），所以�
 | **1** | 裝 pi-ai、寫 `providers.ts` + `adapters.ts`、`llm.ts` 換內臟，**但只接 OpenRouter** | 行為等價；vitest 84 + pytest 14 全綠；對真 OpenRouter 跑過 | ✅ |
 | **2** | 七個呼叫點改讀新形狀；D2 `ensureUsable` 退休；D6 `window.ts` 瘦身 | 前兩項隨 Phase 1 一起做掉（回傳型別一改就非做不可），D6 隨後 | ✅ |
 | **3** | D5 provider pin 搬到 `compat.openRouterRouting`；D3 的 `upstream` 回填 | D5 提前做了；D3 的**損失根本沒發生**，見下 | ✅ |
-| **4** | 接第二個 provider 證明價值：Azure OpenAI **或** 本機 llama.cpp | 地端故事有 demo | ⬜ **這是商業目的** |
+| **4** | 接第二個 provider 證明價值：Azure OpenAI **或** 本機 llama.cpp | 地端故事有 demo | ⏸ **延後**：沒有 Azure 租戶也沒有 GPU 機器可測 |
 | **5** | 順手：`src/coding-agent/pi.ts`（spawn `pi --mode json`），跟 claude/codex/opencode 並排 | 多一個可選 harness | ⬜ |
 
 原估 6–7 個工作天，Phase -1 到 3 實際落在估的內緣。
+
+**Phase 4 為什麼延後（2026-08-29 決定）**：這三個 backend 的價值**全部**是「對上某個特定
+端點的怪癖」—— tool calling 的形狀、回不回 `finish_reason`、thinking 格式。沒有那台機器
+就只能盲寫，寫出來會是一份看起來完成、卻從沒跟它存在的理由講過話的程式碼。
+`src/coding-agent/codex.ts` 已經是這種東西一份了（從沒對真的 `codex` binary 跑過），一份夠了。
+**留好的是縫不是實作**：`registerEndpoint()` 把 baseUrl、憑證解析、以及 **pi 的 API 模組**
+都變成參數，所以第二個端點是「再呼叫一次」加上 `modelFor` 裡一個分支。
+該用哪個 API 模組（Azure 是 `azureOpenAIResponsesApi()`、Bedrock 走 `bedrock-provider` 的
+SigV4、llama.cpp 是同一個模組配不同的 `compat` 開關）都寫在那個函式的註解裡。
+接手時第一件事：**單獨驗這個端點的 tool calling**——它是端點之間最會安靜地不一樣的東西。
 
 ---
 
