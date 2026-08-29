@@ -1,6 +1,31 @@
 import 'dotenv/config';
 import path from 'path';
 
+/** One `only` list per model, plus the fallback list for models without their own. */
+export interface ProviderPins {
+  byModel: Record<string, string[]>;
+  any: string[];
+}
+
+/** Parse `OPENROUTER_PROVIDER_ONLY`: `Provider` (any model) or `model:Provider` (scoped). */
+function parseProviderPins(raw: string): ProviderPins {
+  const pins: ProviderPins = { byModel: {}, any: [] };
+  for (const entry of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
+    // Model ids contain a slash (`minimax/minimax-m3`) but never a colon, so the last
+    // colon is an unambiguous separator.
+    const at = entry.lastIndexOf(':');
+    if (at === -1) {
+      pins.any.push(entry);
+      continue;
+    }
+    const model = entry.slice(0, at).trim();
+    const provider = entry.slice(at + 1).trim();
+    if (!model || !provider) continue;
+    (pins.byModel[model] ??= []).push(provider);
+  }
+  return pins;
+}
+
 export const config = {
   openaiApiKey: process.env.OPENAI_API_KEY ?? '',
   openaiBaseUrl: process.env.OPENAI_BASE_URL ?? '',
@@ -38,12 +63,24 @@ export const config = {
   //   Novita   1,882 prompt tokens, $0.000546
   //   Together 1,895 prompt tokens, $0.000557, image NEVER cached — 4 identical sends cost 5.3x DeepInfra
   // Same image, same model: a 2.6x token spread and a coin-flip on whether images
-  // are cached across the loop's history replay. Comma-separated, e.g. "DeepInfra".
-  // Empty = let OpenRouter choose (and accept the variance). Ignored for non-OpenRouter endpoints.
-  openrouterProviderOnly: (process.env.OPENROUTER_PROVIDER_ONLY ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean),
+  // are cached across the loop's history replay.
+  //
+  // The pin is **per model**, because which upstreams exist is per model. Entries are
+  // comma-separated and either `model:Provider` (scoped) or a bare `Provider` (the
+  // default for any model without its own entry). Repeat a model to allow several:
+  //   OPENROUTER_PROVIDER_ONLY=minimax/minimax-m3:DeepInfra,minimax/minimax-m3:CoreWeave
+  // A global bare pin is what the first version of this setting was, and it 404s every
+  // model the provider doesn't serve: DeepInfra serves minimax-m3 but not minimax-m2.5,
+  // so pinning it for the vision model killed every agent turn with `404 No allowed
+  // providers are available for the selected model`.
+  //
+  // It stays a hard `only`, not `provider.order` + `allow_fallbacks` — measured on m3,
+  // `order: [DeepInfra]` served CoreWeave in 4 of 5 calls, so a preference is not a pin.
+  // The model is matched against the string this repo *sends*, not the resolved variant
+  // OpenRouter reports back (we send `minimax/minimax-m2.5`, its 404 named
+  // `minimax/minimax-m2.5-20260211`). Empty = let OpenRouter choose, and accept the
+  // variance. Ignored for non-OpenRouter endpoints.
+  openrouterProviderOnly: parseProviderPins(process.env.OPENROUTER_PROVIDER_ONLY ?? ''),
 
   // Stream the orchestrator's replies so the UI renders text as it is produced.
   // Only the agent loop streams; triage / compaction / the room moderator are small
