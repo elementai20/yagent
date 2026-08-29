@@ -435,6 +435,32 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
   }
 }
 
+/**
+ * Log a rejected upgrade once per origin per minute, with who it was.
+ *
+ * A rejected client reconnects on a timer, so the un-throttled version of this line
+ * filled the console at 40 lines a minute and still didn't say *which* client — which is
+ * the only thing you need to know. In practice it is a browser tab left open on a bundle
+ * from before auth existed, and the origin says so at a glance.
+ */
+const rejectedUpgrades = new Map<string, { at: number; suppressed: number }>();
+
+function noteRejectedUpgrade(req: http.IncomingMessage): void {
+  const who = req.headers.origin ?? req.socket.remoteAddress ?? 'unknown';
+  const now = Date.now();
+  const seen = rejectedUpgrades.get(who);
+  if (seen && now - seen.at < 60_000) {
+    seen.suppressed++;
+    return;
+  }
+  const extra = seen?.suppressed ? ` (+${seen.suppressed} more in the last minute)` : '';
+  console.warn(
+    `[web] rejected unauthenticated /ws upgrade from ${who}${extra} — ` +
+      `a client with no access token, usually a stale tab: reload it.`,
+  );
+  rejectedUpgrades.set(who, { at: now, suppressed: 0 });
+}
+
 export function createWebChannel(registry: ToolRegistry): Channel {
   let messageHandler: MessageHandler;
   const clients = new Set<WebSocket>();
@@ -460,7 +486,7 @@ export function createWebChannel(registry: ToolRegistry): Channel {
       if (!isAuthEnabled()) return cb(true);
       void authenticateUpgrade(info.req).then((user) => {
         if (user) return cb(true);
-        console.warn('[web] rejected unauthenticated /ws upgrade');
+        noteRejectedUpgrade(info.req);
         cb(false, 401, 'Unauthorized');
       });
     },
