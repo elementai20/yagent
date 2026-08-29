@@ -214,7 +214,7 @@ export async function completeStreaming(
 
 ---
 
-## 6. 設計決策（要你 review 的在這裡）
+## 6. 設計決策（全部已拍板，§1 有摘要；這裡是每一項的理由）
 
 ### D1 — 只保留一條 LLM 程式碼路徑
 
@@ -241,7 +241,7 @@ stream with a final AssistantMessage with stopReason 'error' and errorMessage."*
 → 這個保證上移到 pi。我們改成檢查 `result.stopReason === 'error'`，錯誤訊息從 `errorMessage` 拿。
 **行為不變，責任換人扛。**
 
-### D3 — ⚠️ `upstream` 與「provider 回報的成本」會退化（**需要你拍板**）
+### D3 — ⚠️ `upstream` 與「provider 回報的成本」會退化（**已拍板：走 (c)**）
 
 這是**唯一真正的損失**，而且剛好損失在你花錢實測出來的那兩件事上：
 
@@ -264,7 +264,8 @@ stream with a final AssistantMessage with stopReason 'error' and errorMessage."*
 再背景補一次 patch。這樣 `.usage/ledger.jsonl` 反而比現在更準（現在 streaming 路徑拿到的
 `usage.cost` 也不一定是最終結算值）。
 
-**要你決定：(a) 先上、之後再補 (c)，還是一次做到 (c)？**
+**已決定：一次做到 (c)。** 尚未查證的部分見 `HANDOFF-2026-08-29-pi.md` §6 ——
+`/api/v1/generation` 回什麼欄位、多久之後才有資料、要不要 auth，Phase 3 第一件事是先 curl 一次。
 
 ### D4 — 計量先收斂成一支（Phase 0）
 
@@ -285,7 +286,7 @@ export async function meterLlm(
 
 六處改成呼叫它。**這一步獨立可 build、可跑、可 commit**，也是整個分支最乾淨的回退點。
 
-### D5 — `OPENROUTER_PROVIDER_ONLY` 怎麼處理（**需要你拍板**）
+### D5 — `OPENROUTER_PROVIDER_ONLY` 怎麼處理（**已拍板：搬到 `compat.openRouterRouting`**）
 
 你手上那份未提交的修改（逐模型 pin、`model:Provider` 語法、實測 `order` 是軟釘所以堅持用 `only`）
 **方向跟 pi 完全一致** —— pi 把它放在 `model.compat.openRouterRouting`，也是**逐模型**的。
@@ -295,7 +296,7 @@ export async function meterLlm(
 （DeepInfra 719 tokens vs Together 1,895、`order` 五次有四次跑掉）**原封不動搬過去**，
 那是這個 repo 最值錢的註解之一。
 
-**要你決定：現在先把那份修改 commit 到 `refactor/core` 再 merge 過來，還是直接在這個分支上改完？**
+**已決定：在這個分支上 commit（`e55d615`），並在 Phase 3 搬到 `compat.openRouterRouting`。**
 
 ### D6 — `window.ts` 的模型目錄可以退休
 
@@ -306,7 +307,8 @@ pi 的 `Model` 物件**自己就帶 `contextWindow`**，而且涵蓋 20+ provide
 → 那三層 fallback（約 50 行 + 一個快取）可以刪掉，改成 `model.contextWindow`。
 `MODEL_CONTEXT_TOKENS` 保留當最終覆寫（自架端點 pi 也不知道窗口多大）。
 
-**要你決定：這次一起做，還是留到後面？**（我建議一起，因為它就在受影響的路徑上。）
+**已決定：一起做。** 而且已查證 pi 的 OpenRouter catalog（333 個模型）涵蓋現用的
+`minimax/minimax-m3`（`contextWindow: 524288`）與 m2.5／m2.7，所以這條路直接成立。
 
 ---
 
@@ -418,10 +420,7 @@ pi 一點都不補這個，它自己 README 也明說沒有 permission system。
 
 ---
 
-## 11. Review 完請回答的三件事
+## 11. 接手
 
-1. **D3**：`upstream` 與權威成本 —— (a) 先接受損失，還是 (c) 一次做到 `responseId` 回填？
-2. **D5**：手上那份逐模型 pin 的未提交修改 —— 先 commit 到 `refactor/core`，還是直接在這改完？
-3. **D6**：`window.ts` 的目錄查詢這次一起退休嗎？
-
-回答完就從 Phase 0 開始。
+進度、脈絡與下一步的具體做法在 [`HANDOFF-2026-08-29-pi.md`](HANDOFF-2026-08-29-pi.md)。
+Phase -1 與 Phase 0 已完成，pi-ai 已安裝並 spike 驗過，`src/llm.ts` 還沒動。
