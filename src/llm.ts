@@ -1,6 +1,13 @@
 import type OpenAI from 'openai';
 import { config } from './config.js';
-import { toLlmUsage, toOpenAiMessage, toPiContext, type LlmResult, type LlmUsage } from './llm/adapters.js';
+import {
+  thinkingOf,
+  toLlmUsage,
+  toOpenAiMessage,
+  toPiContext,
+  type LlmResult,
+  type LlmUsage,
+} from './llm/adapters.js';
 import { models, modelFor } from './llm/providers.js';
 import { createSniffer } from './llm/sniff.js';
 
@@ -75,6 +82,8 @@ async function run(
     throw new Error(`LLM upstream error: ${final.errorMessage ?? 'the provider reported a failure with no message.'}`);
   }
 
+  const thinking = thinkingOf(final);
+
   return {
     message: toOpenAiMessage(final, rawArgs),
     usage: toLlmUsage(final.usage, await sniffer.result()),
@@ -82,6 +91,7 @@ async function run(
     stopReason: final.stopReason,
     ...(final.errorMessage ? { errorMessage: final.errorMessage } : {}),
     ...(final.responseId ? { responseId: final.responseId } : {}),
+    ...(thinking ? { thinking } : {}),
   };
 }
 

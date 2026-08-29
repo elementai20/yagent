@@ -24,6 +24,14 @@ export interface ScriptedText {
   /** OpenRouter's non-standard upstream attribution, echoed on the response. */
   upstream?: string;
   finishReason?: string;
+  /**
+   * Thinking, streamed as `delta.reasoning` the way OpenRouter sends it.
+   *
+   * Worth modelling because of the shape it makes possible: `{ text: '', reasoning: '…' }`
+   * is a real, measured failure — a model that thinks, decides what to do, and then ends
+   * its turn having emitted no text and no tool call.
+   */
+  reasoning?: string;
 }
 
 /** A reply that calls tools. `text` may accompany the calls. */
@@ -175,6 +183,10 @@ function streamingChunks(s: ScriptedText | ScriptedToolCalls, model: string): un
     chunks.push({ ...head, choices: [{ index: 0, delta, finish_reason: finish }] });
 
   emit({ role: 'assistant', content: '' });
+
+  if (s.kind !== 'toolCalls' && s.reasoning) {
+    for (const piece of chunkify(s.reasoning)) emit({ reasoning: piece });
+  }
 
   const text = s.kind === 'toolCalls' ? (s.text ?? '') : s.text;
   for (const piece of chunkify(text)) emit({ content: piece });

@@ -197,6 +197,74 @@ describe('agent loop', () => {
     expect(out).toMatch(/沒有給出結論/);
   });
 
+  /**
+   * A turn can end with nothing usable for three different reasons, and for a long time
+   * they all produced the same sentence: "ran out of iterations, your task was too big".
+   *
+   * That sentence cost ten days. `minimax/minimax-m3` does not tool-call at all through
+   * OpenRouter (measured 0/18, against 3/3 for m2.5 and m2.7), so every turn either
+   * narrated or returned nothing — and the loop, having run exactly once, blamed the
+   * task. These pin that each ending is named for what actually happened.
+   */
+  it('says the model returned nothing, rather than blaming the size of the task', async () => {
+    const { runTurn, ToolRegistry } = await loadStack({ MAX_ITERATIONS: '6' });
+    const registry = new ToolRegistry();
+    registry.register(stubTool('read_file', 'never runs'));
+
+    // No text, no tool calls, finish_reason stop — what a model that can't tool-call does.
+    fakeLlm().enqueue({ text: '' });
+
+    const out = await runTurn(registry, { sessionKey: 'empty-1', text: 'go' });
+
+    expect(fakeLlm().requests).toHaveLength(1); // it stopped after one call...
+    expect(out).toMatch(/第 1 圈/); // ...so it must not claim otherwise
+    expect(out).toMatch(/空的訊息/);
+    expect(out).not.toMatch(/連續 6 圈/);
+  });
+
+  it('names the model when tools were offered and none were called', async () => {
+    // The actionable half: an empty turn with tools on the table is nearly always the
+    // model, not the prompt. Saying which model is what turns a ten-day hunt into a
+    // one-line env change.
+    const { runTurn, ToolRegistry } = await loadStack();
+    const registry = new ToolRegistry();
+    registry.register(stubTool('read_file', 'never runs'));
+    fakeLlm().enqueue({ text: '' });
+
+    const out = await runTurn(registry, { sessionKey: 'empty-2', text: 'go' });
+
+    expect(out).toMatch(/tool calling/i);
+    expect(out).toMatch(/test\/model-a/); // the model actually used
+  });
+
+  it('surfaces the thinking the model produced before giving up', async () => {
+    // The model usually *did* decide what to do — it just never emitted it. Before pi
+    // this was unreachable: the OpenAI SDK path only ever read `delta.content`.
+    const { runTurn, ToolRegistry } = await loadStack();
+    fakeLlm().enqueue({ text: '', reasoning: 'I should call read_file on notes/a.md' });
+
+    const out = await runTurn(new ToolRegistry(), { sessionKey: 'empty-3', text: 'go' });
+
+    expect(out).toMatch(/I should call read_file/);
+  });
+
+  it('still blames the iteration cap when the loop really did exhaust it', async () => {
+    // The other side of the same coin: the original message must survive for the case
+    // it was written for, or this fix just moves the misdiagnosis somewhere else.
+    const { runTurn, ToolRegistry } = await loadStack({ MAX_ITERATIONS: '2' });
+    const registry = new ToolRegistry();
+    registry.register(stubTool('read_file', 'again'));
+    fakeLlm().enqueue(
+      { kind: 'toolCalls', toolCalls: [{ name: 'read_file', args: {} }] },
+      { kind: 'toolCalls', toolCalls: [{ name: 'read_file', args: {} }] },
+    );
+
+    const out = await runTurn(registry, { sessionKey: 'cap-1', text: 'go' });
+
+    expect(out).toMatch(/連續 2 圈/);
+    expect(out).not.toMatch(/空的訊息/);
+  });
+
   it('surfaces an LLM failure as reply text instead of throwing out of the loop', async () => {
     const { runTurn, ToolRegistry } = await loadStack();
     fakeLlm().enqueue({ kind: 'raw', status: 200, body: { error: { message: 'upstream exploded' } } });

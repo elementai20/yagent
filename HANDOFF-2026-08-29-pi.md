@@ -395,6 +395,14 @@ key 不會撞，所以兩份都查是安全的，而且代理 OpenAI 裸 id 的 
   會 404，但 `runTurn({roleId:'assistant'})` 會安靜地用預設角色跑完。
   寫 pytest 時被咬過一次，測試已改用 `pm`。
 - **`config.ts` import 當下凍結 env**（見 §3）。
+- **`OPENAI_MODEL` 必須是「會 tool calling」的模型，而且沒人會告訴你它不會。**
+  2026-08-19 換成 `minimax/minimax-m3` 之後，迴圈**十天一個工具都叫不到**，
+  而且完全沒有錯誤 —— 每次都回一句「我來幫你建檔案」就結束。實測 2026-08-29：
+  m2.5 3/3、m2.7 3/3、**m3 0/18**（釘不釘上游、開不開 reasoning 都一樣；
+  舊版 openai SDK 的 wire 也一樣叫不到，所以跟換 pi 無關）。
+  m3 的**影像**能力是好的，壞的只有 tool calling，所以 `VISION_MODEL=m3` 可以留著。
+  現在換模型之後 log 會講：`[loop] … offered N tools, model called none (model=…)`。
+  完整脈絡見 `.env.example` 開頭那段。
 - **pi 會寬鬆解析串流中的工具參數 JSON。** 壞掉的 `{"q": ` 到 `AssistantMessage` 上已經
   變成一個看起來合理的物件，直接 `JSON.stringify` 回去就會**帶著憑空生出來的參數執行工具**。
   `llm.ts` 從 `toolcall_delta` 累原文來擋這件事（§5.2）—— 動 `toOpenAiMessage` 時別把它拆了。
