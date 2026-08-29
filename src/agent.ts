@@ -318,6 +318,10 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
       } else {
         persist = true;
         let aborted = false;
+        // What the turn actually did, so the message at the bottom can say which of the
+        // three ways it ended happened — see there for why that matters.
+        let toolCallsMade = 0;
+        let emptyReply: { iteration: number; thinking?: string } | undefined;
         while (iteration < maxIterations) {
           // Check before spending anything on this iteration. A turn that was already
           // several tool calls deep still has its transcript saved below, so the user can
@@ -445,10 +449,22 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
 
           if (!msg.tool_calls || msg.tool_calls.length === 0) {
             finalText = msg.content ?? '';
-            console.log(`[loop:${iteration + 1}] llm → final text`);
+            if (!finalText) {
+              // The model ended its turn having produced nothing usable. Keep the reason
+              // rather than falling through to a generic "ran out of iterations", which
+              // is what this used to look like and points at the wrong thing entirely.
+              emptyReply = { iteration: iteration + 1, thinking: response.thinking };
+              console.warn(
+                `[loop:${iteration + 1}] llm → EMPTY reply (no text, no tool calls, stopReason=${response.stopReason})` +
+                  `${response.thinking ? `; thinking=${response.thinking.length} chars` : ''}`,
+              );
+            } else {
+              console.log(`[loop:${iteration + 1}] llm → final text`);
+            }
             break;
           }
 
+          toolCallsMade += msg.tool_calls.length;
           const names = msg.tool_calls.map((tc) => tc.function.name).join(', ');
           console.log(`[loop:${iteration + 1}] llm → tool_calls: [${names}]`);
 
@@ -490,13 +506,41 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           iteration++;
         }
 
+        // A turn that offered tools and never had one called is worth a line in the log
+        // even when it produced a perfectly readable answer. That combination is what
+        // "the agent talks but never does anything" looks like from the inside, and the
+        // one time it mattered it went unnoticed for ten days because nothing said it out
+        // loud: `minimax/minimax-m3` does not tool-call at all through OpenRouter
+        // (measured 0/18 vs m2.5 and m2.7 at 3/3), so every turn narrated and stopped.
+        // Not surfaced to the user — a text answer can be exactly what was asked for, and
+        // this cannot know — but it is the line you grep when the agent won't act.
+        if (tools.length > 0 && toolCallsMade === 0 && !aborted) {
+          console.warn(
+            `[loop] session=${sessionKey} offered ${tools.length} tools, model called none (model=${model}).`,
+          );
+        }
+
         if (aborted) {
           clearAbort(sessionKey);
           finalText = `[agent: 已於第 ${iteration + 1} 圈由使用者中止。目前為止的過程已保留在對話紀錄裡。]`;
           console.log(`[loop] session=${sessionKey} aborted by user at iteration ${iteration + 1}`);
+        } else if (emptyReply) {
+          // The model stopped with nothing to say and nothing to do. This is NOT the same
+          // failure as running out of iterations, and telling the user "the task was too
+          // big" when the loop ran once sends them to rewrite a prompt that was fine.
+          const offered =
+            tools.length > 0 && toolCallsMade === 0
+              ? `本回合給了 ${tools.length} 個工具，一個都沒被呼叫 —— 如果任務需要動手，先確認 ${model} 這個模型支援 tool calling。`
+              : '';
+          // The thinking is the whole point of surfacing this: the model usually *did*
+          // decide what to do, it just never emitted it.
+          const thought = emptyReply.thinking
+            ? `\n\n模型當下的思考（前 300 字）：\n${emptyReply.thinking.slice(0, 300)}`
+            : '';
+          finalText = `[agent: 模型在第 ${emptyReply.iteration} 圈回了空的訊息 —— 沒有文字，也沒有呼叫工具。${offered}]${thought}`;
         } else if (!finalText) {
           finalText =
-            `[agent: 連續 ${maxIterations} 圈都沒有給出結論就停了（本回合分流為 ${triage.difficulty}）。` +
+            `[agent: 連續 ${maxIterations} 圈都在呼叫工具，沒有給出結論就停了（本回合分流為 ${triage.difficulty}）。` +
             `通常是工作切太大，或是在用工具反覆摸索。把任務拆小一點再試。]`;
         }
       }

@@ -59,6 +59,20 @@ export interface LlmResult {
   errorMessage?: string;
   /** The provider's id for this response, kept for after-the-fact reconciliation. */
   responseId?: string;
+  /**
+   * What the model thought, when it reports thinking at all.
+   *
+   * **Diagnostics only — this never enters history**, which is why it is a field beside
+   * the message rather than part of it: `.sessions/*.json` stays exactly the shape it
+   * was, and nothing downstream has to learn about a second kind of content.
+   *
+   * It exists because of a measured failure: a model can end a turn having emitted
+   * thinking and *nothing else* — no text, no tool call, `finish_reason: stop`. Before
+   * pi that was a total black box, because the OpenAI SDK path only ever read
+   * `delta.content`; the turn just died empty. Now the reasoning is right there, so the
+   * loop can say what the model was doing instead of guessing.
+   */
+  thinking?: string;
 }
 
 type OpenAiMessage = OpenAI.Chat.ChatCompletionMessageParam;
@@ -241,6 +255,19 @@ export function toOpenAiMessage(
     refusal: null,
     ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
   };
+}
+
+/**
+ * The model's thinking, concatenated. Separate from `toOpenAiMessage` on purpose: that
+ * function builds the message that goes into history, and thinking must not.
+ */
+export function thinkingOf(msg: AssistantMessage): string | undefined {
+  const text = msg.content
+    .filter((b): b is Extract<typeof b, { type: 'thinking' }> => b.type === 'thinking')
+    .map((b) => b.thinking)
+    .join('\n')
+    .trim();
+  return text || undefined;
 }
 
 function emptyUsage(): Usage {
