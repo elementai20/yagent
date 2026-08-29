@@ -51,14 +51,20 @@ export function isAborting(sessionKey: string): boolean {
 /**
  * Clear the flag once a turn has actually stopped. Called by the loop that observed the
  * abort, so a stale flag can't silently kill the user's *next* message.
+ *
+ * Clears `sessionKey` and its DESCENDANTS only — never an ancestor. A sub-session
+ * clearing the key its parent is watching is how "stop" used to leak: the user aborts
+ * `room:main`, the member mid-sentence sees it (the flag matches by prefix), stops, and
+ * on its way out deletes `room:main` — so the room orchestrator's next check comes back
+ * false and it calmly starts the *next* speaker. Same shape for delegate_to_role. Leaving
+ * the ancestor's flag set lets the abort keep travelling up: each level observes it, stops,
+ * and clears its own, until the level the user actually aborted clears the original.
  */
 export function clearAbort(sessionKey: string): void {
   const me = normalizeSessionKey(sessionKey);
   for (const key of [...aborting]) {
     const other = normalizeSessionKey(key);
-    if (other === me || me.startsWith(`${other}__`) || other.startsWith(`${me}__`)) {
-      aborting.delete(key);
-    }
+    if (other === me || other.startsWith(`${me}__`)) aborting.delete(key);
   }
 }
 

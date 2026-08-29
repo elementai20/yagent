@@ -36,21 +36,28 @@ export interface Stack {
   loadSession: typeof import('../../src/session.js')['loadSession'];
   readUsage: typeof import('../../src/usage/ledger.js')['readUsage'];
   readContextState: typeof import('../../src/context/window.js')['readContextState'];
+  runRoomMessage: typeof import('../../src/rooms/orchestrator.js')['runRoomMessage'];
+  rooms: typeof import('../../src/rooms/store.js');
+  abort: typeof import('../../src/abort.js');
 }
 
 /** `freshEnv()` plus the modules a loop test usually needs, all from one registry. */
 export async function loadStack(env: Record<string, string | undefined> = {}): Promise<Stack> {
   await freshEnv(env);
-  const [configMod, eventsMod, agentMod, toolsMod, llmMod, sessionMod, ledgerMod, windowMod] = await Promise.all([
-    import('../../src/config.js'),
-    import('../../src/events.js'),
-    import('../../src/agent.js'),
-    import('../../src/tools/types.js'),
-    import('../../src/llm.js'),
-    import('../../src/session.js'),
-    import('../../src/usage/ledger.js'),
-    import('../../src/context/window.js'),
-  ]);
+  const [configMod, eventsMod, agentMod, toolsMod, llmMod, sessionMod, ledgerMod, windowMod, roomsMod, roomStoreMod, abortMod] =
+    await Promise.all([
+      import('../../src/config.js'),
+      import('../../src/events.js'),
+      import('../../src/agent.js'),
+      import('../../src/tools/types.js'),
+      import('../../src/llm.js'),
+      import('../../src/session.js'),
+      import('../../src/usage/ledger.js'),
+      import('../../src/context/window.js'),
+      import('../../src/rooms/orchestrator.js'),
+      import('../../src/rooms/store.js'),
+      import('../../src/abort.js'),
+    ]);
   return {
     config: configMod.config,
     bus: eventsMod.bus,
@@ -60,6 +67,9 @@ export async function loadStack(env: Record<string, string | undefined> = {}): P
     loadSession: sessionMod.loadSession,
     readUsage: ledgerMod.readUsage,
     readContextState: windowMod.readContextState,
+    runRoomMessage: roomsMod.runRoomMessage,
+    rooms: roomStoreMod,
+    abort: abortMod,
   };
 }
 
