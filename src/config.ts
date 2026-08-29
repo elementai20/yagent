@@ -121,6 +121,19 @@ export const config = {
   triageModelMedium: process.env.TRIAGE_MODEL_MEDIUM ?? '',
   triageModelHard: process.env.TRIAGE_MODEL_HARD ?? '',
 
+  // --- Room channels ---
+  // How many speaking rounds ONE user message may trigger. 1 = the original
+  // behaviour (moderator picks, each picked member speaks once, done). Above 1 the
+  // moderator is asked again after every round — "does anyone still need to speak?"
+  // — so members who were named by a colleague get to answer without the user having
+  // to prod them. This is the room's cost ceiling: worst case is
+  // 3 + (rounds-1) x 2 full turns plus one moderator call per round.
+  roomMaxRounds: Number(process.env.ROOM_MAX_ROUNDS ?? 3),
+  // Let the moderator pull a role that is NOT in the room into it when the discussion
+  // needs them (it is then added to participants for good, like a manual drag-in).
+  // false = it may only ever pick from who is already in the room.
+  roomAutoInvite: process.env.ROOM_AUTO_INVITE !== 'false',
+
   // --- History compaction ---
   // Fraction of the context window at which the loop replaces its oldest messages
   // with a summary. 0 disables compaction entirely (the pre-compaction behaviour:

@@ -51,11 +51,17 @@ export type AgentEvent =
   // Room channels — a shared meeting room where several roles discuss a topic.
   // Every utterance (user or role) is fanned out as room:message; a "round"
   // (moderator picks speakers → each speaks once) is bracketed by round events.
+  // One user message can trigger several rounds (ROOM_MAX_ROUNDS), so `round` is
+  // 1-based and the UI can tell "the discussion is continuing" from "a new one began".
   // sessionKey is `room:<roomId>`; per-speaker turns run on `room:<id>::<roleId>`
   // sub-sessions and emit the usual turn:*/tool:* events there.
   | (BaseEvent & { type: 'room:message'; roomId: string; speaker: string; speakerName?: string; text: string })
-  | (BaseEvent & { type: 'room:round:start'; roomId: string; speakers: string[] })
-  | (BaseEvent & { type: 'room:round:end'; roomId: string; speakers: string[] })
+  | (BaseEvent & { type: 'room:round:start'; roomId: string; speakers: string[]; round: number })
+  | (BaseEvent & { type: 'room:round:end'; roomId: string; speakers: string[]; round: number })
+  // The moderator pulled a non-member into the room mid-discussion (ROOM_AUTO_INVITE).
+  // Participants otherwise only ever change through POST /api/rooms/:id/participants,
+  // so without this event the roster the browser is holding silently goes stale.
+  | (BaseEvent & { type: 'room:participants'; roomId: string; participants: string[]; added?: string })
   // Task triage — the intake classification that decided this turn's model and
   // loop limits, emitted before the first iteration so the UI can show *why*
   // a turn was given 40 iterations instead of 5.

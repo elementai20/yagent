@@ -5,7 +5,7 @@
  * that role's private sub-session (`room:<id>::<roleId>`).
  */
 
-/** One utterance in a room. `speaker` is 'user' or a role id. */
+/** One utterance in a room. `speaker` is 'user' | 'system' | a role id. */
 export interface RoomMsg {
   speaker: string;
   text: string;
