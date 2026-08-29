@@ -1,10 +1,11 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { config } from '../config.js';
 import type { BillingConfig, PriceRate } from './types.js';
 
 // Subscriptions/keys, budgets, and token pricing live as data so the user can
 // edit them (and the web UI can render/edit them) without a code change.
-const BILLING_FILE = path.resolve('./billing.json');
+const BILLING_FILE = path.resolve(config.billingFile);
 
 const DEFAULT_BILLING: BillingConfig = {
   keys: [

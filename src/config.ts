@@ -27,6 +27,15 @@ function parseProviderPins(raw: string): ProviderPins {
 }
 
 export const config = {
+  /**
+   * Where billing.json lives (keys, budgets, the price table).
+   *
+   * Was `path.resolve('./billing.json')` inside `usage/billing.ts`, i.e. bound to the
+   * process cwd with no way to point it elsewhere — which made every test read the
+   * developer's real budgets and prices, and would make a per-tenant billing file
+   * impossible later. Config belongs here, not in the module that consumes it.
+   */
+  billingFile: process.env.BILLING_FILE ?? './billing.json',
   openaiApiKey: process.env.OPENAI_API_KEY ?? '',
   openaiBaseUrl: process.env.OPENAI_BASE_URL ?? '',
   model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
