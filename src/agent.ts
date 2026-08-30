@@ -611,8 +611,14 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
 }
 
 export function createAgent(registry: ToolRegistry, channel: Channel) {
-  async function handle(sessionKey: string, text: string, roleId?: string, actionMode?: 'act' | 'advise') {
-    const finalText = await runTurn(registry, { sessionKey, text, roleId, actionMode, channelName: channel.name });
+  async function handle(
+    sessionKey: string,
+    text: string,
+    roleId?: string,
+    actionMode?: 'act' | 'advise',
+    owner?: Owner,
+  ) {
+    const finalText = await runTurn(registry, { sessionKey, text, roleId, actionMode, owner, channelName: channel.name });
     await channel.sendReply(sessionKey, finalText);
   }
 

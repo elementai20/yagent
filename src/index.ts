@@ -136,7 +136,7 @@ async function main() {
       // instead of the single-role agent loop.
       const roomMatch = msg.sessionKey.match(/^room:([^:]+)$/);
       if (roomMatch) return runRoomMessage(registry, roomMatch[1], msg.text);
-      return agent.handle(msg.sessionKey, msg.text, msg.roleId, msg.actionMode);
+      return agent.handle(msg.sessionKey, msg.text, msg.roleId, msg.actionMode, msg.owner);
     });
     console.log(`[gateway] channel started: ${ch.name}`);
   }

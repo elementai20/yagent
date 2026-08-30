@@ -26,6 +26,7 @@ import type { ToolRegistry } from '../tools/types.js';
 import { MAX_IMAGE_BYTES, readBody, sendJson, setCors } from './http.js';
 import { handleAuthApi } from '../auth/routes.js';
 import { assertAuthConfig, authenticate, authenticateUpgrade, describeAuthState, isAuthEnabled, isPublicApiPath } from '../auth/guard.js';
+import type { AuthUser } from '../auth/types.js';
 import { getTaskStore, listTaskStores } from '../tasks/index.js';
 import { act, emitTaskUpdate } from '../tasks/service.js';
 import { awaitsHuman } from '../tasks/flow.js';
@@ -217,7 +218,7 @@ async function handleApi(
     // continuing thread (e.g. one session per todo) should pass sessionKey explicitly.
     const sessionKey = body.sessionKey?.trim() || `dispatch:${body.roleId}:${Date.now()}`;
     console.log(`[web] dispatch → role=${body.roleId} session=${sessionKey} (${text.length} chars)`);
-    void dispatch({ sessionKey, text, roleId: body.roleId, actionMode: body.actionMode }).catch(
+    void dispatch({ sessionKey, text, roleId: body.roleId, actionMode: body.actionMode, owner }).catch(
       (err) => console.error('[web] dispatch handler error:', err),
     );
     sendJson(res, 202, { ok: true, sessionKey, roleId: body.roleId });
@@ -479,6 +480,25 @@ async function handleApi(
         }
       }
 
+      // Re-run the drafting turn without changing state. Not a transition — there is
+      // nothing to transition *to* — but a task whose drafting turn died leaves the
+      // task sitting in `draft` forever with no affordance anywhere, which is exactly
+      // what happened the first time someone used this for real.
+      if (action === 'redraft') {
+        const task = await store.get(taskId, owner);
+        if (!task) {
+          sendJson(res, 404, { error: 'not found' });
+          return true;
+        }
+        if (task.status !== 'draft') {
+          sendJson(res, 409, { error: `只有擬稿中的任務可以重擬（現在是 ${task.status}）` });
+          return true;
+        }
+        if (dispatch) void startSpecDrafting(task, dispatch, owner);
+        sendJson(res, 200, { task: { ...task, gate: awaitsHuman(task) } });
+        return true;
+      }
+
       const flowAction = { approve: 'approve', reject: 'reject', accept: 'accept', feedback: 'give_feedback', retry: 'retry' }[
         action
       ] as TaskAction | undefined;
@@ -626,7 +646,7 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
     `完成後：每一份交付物用 add_task_result 記錄，全部記錄完再呼叫 submit_for_review。` +
     `不要自己判定驗收通過 —— 那是人的工作。`;
   try {
-    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId });
+    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
   }
@@ -652,7 +672,7 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
     `spec 要寫清楚做什麼、順序、會碰到什麼、以及你做了哪些假設 —— 假設是審核最常擋下來的地方。` +
     `送審之後停下來，不要自己往下執行。`;
   try {
-    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId });
+    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
   }
@@ -682,7 +702,14 @@ export function createWebChannel(registry: ToolRegistry): Channel {
     verifyClient: (info, cb) => {
       if (!isAuthEnabled()) return cb(true);
       void authenticateUpgrade(info.req).then((user) => {
-        if (user) return cb(true);
+        if (user) {
+          // Keep who this is. The handshake is the only place the socket's identity
+          // is ever checked, so discarding it here means every `send` frame after it
+          // runs as the solo owner — and a task opened by a signed-in user then
+          // reads back as missing, because it lives under a different directory.
+          (info.req as http.IncomingMessage & { authUser?: AuthUser }).authUser = user;
+          return cb(true);
+        }
         noteRejectedUpgrade(info.req);
         cb(false, 401, 'Unauthorized');
       });
@@ -703,8 +730,11 @@ export function createWebChannel(registry: ToolRegistry): Channel {
     }
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req: http.IncomingMessage & { authUser?: AuthUser }) => {
     clients.add(ws);
+    // Resolved once per socket rather than per frame: the token was verified at the
+    // handshake and cannot change without a reconnect.
+    const socketOwner = resolveOwner(req.authUser);
     ws.on('close', () => clients.delete(ws));
     ws.on('message', (raw) => {
       try {
@@ -718,7 +748,7 @@ export function createWebChannel(registry: ToolRegistry): Channel {
         if (msg.type === 'send' && msg.sessionKey && msg.text && messageHandler) {
           // Catch so a failing turn can't become an unhandled rejection (which
           // would crash the whole process and drop every WebSocket).
-          void messageHandler({ sessionKey: msg.sessionKey, text: msg.text, roleId: msg.roleId, actionMode: msg.actionMode }).catch((err) => {
+          void messageHandler({ sessionKey: msg.sessionKey, text: msg.text, roleId: msg.roleId, actionMode: msg.actionMode, owner: socketOwner }).catch((err) => {
             console.error('[web] handler error:', err);
           });
         } else if (msg.type === 'abort' && msg.sessionKey) {

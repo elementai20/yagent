@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 
+import pytest
 import requests
 
 
@@ -146,3 +147,79 @@ def test_a_stale_card_gets_409_not_500(backend, fake_llm):
 def test_tasks_require_a_real_id(backend):
     assert requests.get(f"{backend}/api/tasks/nope-not-real", timeout=10).status_code == 404
     assert requests.post(f"{backend}/api/tasks/nope/approve", timeout=10).status_code == 404
+
+
+# --- The gate ON, which is the configuration the whole flow was NOT tested in ------
+
+def test_a_signed_in_users_task_is_visible_to_the_turn_working_on_it(backend_auth, fake_llm):
+    """The bug this exists for, found by using the app rather than by testing it.
+
+    A task opened over REST is stored under the signed-in user's `sub`. The turn that
+    drafts its spec is started by the server, and if that turn does not carry the same
+    owner it defaults to the solo one — so `get_task` reads a different directory and
+    the agent reports the user's own task as missing. Every earlier test passed because
+    they all ran with auth OFF, where both sides are the solo owner and agree by
+    accident. This asserts the two identities are actually the same one.
+    """
+    from test_auth_gate import _auth, _token  # same minting helper, same wire format
+
+    hdr = _auth(_token())
+    fake_llm.reset()
+    created = requests.post(
+        f"{backend_auth}/api/tasks",
+        json={"content": "簽入之後開的任務", "draft": False},
+        headers=hdr,
+        timeout=10,
+    )
+    assert created.status_code == 201
+    task_id = created.json()["task"]["id"]
+
+    # Drive one drafting turn and let it read the task back through the tool.
+    fake_llm.reset()
+    fake_llm.enqueue(
+        {"tool": "get_task", "args": {"taskId": task_id}},
+        {"tool": "submit_task_spec", "args": {"taskId": task_id, "spec": "看得到就寫得出來"}},
+        "送審了。",
+    )
+    requests.post(
+        f"{backend_auth}/api/dispatch",
+        json={"roleId": "yale-agent", "text": "擬架構", "sessionKey": f"task:{task_id}"},
+        headers=hdr,
+        timeout=10,
+    )
+
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        task = requests.get(f"{backend_auth}/api/tasks/{task_id}", headers=hdr, timeout=10).json()["task"]
+        if task["status"] == "pending_approval":
+            break
+        time.sleep(0.2)
+    else:
+        pytest.fail(f"task never reached the approval gate (status={task['status']}) — the turn could not see it")
+
+    assert task["spec"] == "看得到就寫得出來"
+
+
+def test_tasks_are_scoped_to_the_signed_in_user(backend_auth, fake_llm):
+    """Two different `sub`s must not see each other's tasks."""
+    from test_auth_gate import _auth
+    import jwt
+    from conftest import AUTH_JWT_SECRET
+
+    def token_for(sub: str) -> str:
+        now = int(time.time())
+        return jwt.encode(
+            {"sub": sub, "email": "yale@example.com", "iss": "yagent", "aud": "yagent-web", "iat": now, "exp": now + 900},
+            AUTH_JWT_SECRET,
+            algorithm="HS256",
+        )
+
+    a, b = _auth(token_for("google-a")), _auth(token_for("google-b"))
+    made = requests.post(
+        f"{backend_auth}/api/tasks", json={"content": "A 的任務", "draft": False}, headers=a, timeout=10
+    ).json()["task"]
+
+    assert any(t["id"] == made["id"] for t in requests.get(f"{backend_auth}/api/tasks", headers=a, timeout=10).json()["tasks"])
+    assert not any(t["id"] == made["id"] for t in requests.get(f"{backend_auth}/api/tasks", headers=b, timeout=10).json()["tasks"])
+    # Knowing the id is not enough — the storage path itself is scoped.
+    assert requests.get(f"{backend_auth}/api/tasks/{made['id']}", headers=b, timeout=10).status_code == 404
