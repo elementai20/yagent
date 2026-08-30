@@ -176,6 +176,11 @@ CLAUDE.md 自己寫著「這種東西一個就夠了」。
 | 1.5 | Next.js → Vite。實跑驗過，含 monolith 形態 |
 | 2 | 四張關卡卡片、手機版、內容入口（含語音） |
 | 2.5 | **backlog / manual**、重啟收斂、四個 view（我的任務／Todo／成果／監控） |
+| 3 | **PWA + Web Push**：VAPID、訂閱存放、410 剪枝、service worker、通知開關 |
+| 3.5 | **除錯用的階段紀錄**、`ask_user`／「等你回答」關卡、harness 失敗分類與健康探測 |
+
+> 接手看 [`HANDOFF-2026-08-30-tasks.md`](HANDOFF-2026-08-30-tasks.md) —— 那份記的是
+> 為什麼、地雷、以及沒驗證的事。這裡只留分期。
 
 ### 期 2.5 加的東西（2026-08-30）
 
