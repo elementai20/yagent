@@ -19,8 +19,7 @@
 
 ### ⚠️ 這台機器現在的狀態
 
-- **`.tasks/` 還沒有持久化保障。** Zeabur 的 FS 是 ephemeral，redeploy 會清光
-  任務、成果、階段紀錄、推播訂閱。**掛 volume 是 Yale 要在 console 按的**，還沒做。
+- ~~**`.tasks/` 還沒有持久化保障。**~~ **Yale 已經掛上 volume**（2026-08-30）。
 - **`WEB_ORIGIN` 現在是逗號分隔的清單**，`.env` 裡有三筆（dev server / monolith /
   一個 cloudflared quick tunnel）。tunnel 網址換了要同時改這裡和 Google console。
 - **`AUTH_REDIRECT_URI` 被註解掉了**（`.env`）。不設時會從請求推導（讀
@@ -213,8 +212,10 @@ prompt 規則管不住它。所以結構上要接住：有成果就開審核關�
   summary、121/28 tokens、$0.00015 都進得了帳本。
 - **`opencode` 沒裝**（沒有角色綁它）。**`codex` 只被健康探測跑過**，沒有真的派過工。
 - **`erp.ts` 這個 TaskStore 後端不存在**（刻意，見 §2）。
-- **多使用者只做了形狀**，沒有實作。WS 仍然廣播給所有連線
-  （`stored_design_multi_user.md` 的第 1 個漏洞）。Yale 自己兩台裝置正好要這行為。
+- ~~**多使用者只做了形狀**，沒有實作。~~ **已實作**（期 0–3），見
+  [`HANDOFF-2026-08-30-multiuser.md`](HANDOFF-2026-08-30-multiuser.md)。
+  ⚠️ 副作用：WS 現在**按 owner 過濾**，所以 Yale 自己兩台裝置只要登入同一個 Google
+  帳號仍然會互相看到（同一個 `sub`）—— 那正是他要的行為，只是理由變了。
 
 ---
 
@@ -222,11 +223,11 @@ prompt 規則管不住它。所以結構上要接住：有成果就開審核關�
 
 | 項目 | 觸發條件 / 備註 |
 |---|---|
-| 掛 volume | **最優先**，Yale 的 console 操作 |
+| ~~掛 volume~~ | **Yale 已掛**（2026-08-30）|
 | 手機實測推播 | 程式面已完成 |
 | 任務系統迭代 | Yale 說先到這邊 |
 | SQLite（`TaskStore` 第二個後端） | 監控需要全掃答不出來的聚合查詢，或出現第二個寫同一筆的地方 |
-| 多使用者實作 | `stored_design_multi_user.md` 期 1–3，第二個人要進來時 |
+| ~~多使用者實作~~ | **已做完**（期 0–3），見 [`HANDOFF-2026-08-30-multiuser.md`](HANDOFF-2026-08-30-multiuser.md) |
 | `erp.ts` 後端 | 真的要用 yerp 當唯一清單時（需要 yerp 補兩個狀態＋feedback 欄位） |
 | LINE channel / iOS / Capacitor | 都還沒到 |
 
