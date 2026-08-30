@@ -31,6 +31,12 @@ export const GATE_LABEL: Record<TaskGate, string> = {
 };
 
 export type TaskAction =
+  /** Decide how a backlog item gets done: hand it to a role, or keep it yourself. */
+  | 'route_to_agent'
+  | 'route_to_manual'
+  /** A person finished a `manual` task and recorded what came out of it. */
+  | 'complete_manual'
+  | 'drop'
   | 'submit_spec'
   | 'approve'
   | 'reject'
@@ -54,6 +60,12 @@ export type FlowOutcome = { ok: true; patch: TaskPatch } | { ok: false; error: s
 
 /** Which state each action may be taken from. Anything else is rejected by `applyAction`. */
 const ALLOWED_FROM: Record<TaskAction, TaskStatus[]> = {
+  route_to_agent: ['backlog'],
+  route_to_manual: ['backlog'],
+  complete_manual: ['manual'],
+  // Anything not yet finished can be pruned. A backlog you cannot prune stops being a
+  // backlog and becomes a list you avoid opening.
+  drop: ['backlog', 'manual', 'draft', 'failed'],
   submit_spec: ['draft'],
   approve: ['pending_approval'],
   reject: ['pending_approval'],
@@ -70,6 +82,10 @@ const ALLOWED_FROM: Record<TaskAction, TaskStatus[]> = {
 
 /** Who may take each action — the boundary that stops the agent approving its own work. */
 export const ACTOR: Record<TaskAction, 'agent' | 'human' | 'system'> = {
+  route_to_agent: 'human',
+  route_to_manual: 'human',
+  complete_manual: 'human',
+  drop: 'human',
   submit_spec: 'agent',
   approve: 'human',
   reject: 'human',
@@ -95,6 +111,20 @@ export const ACTOR: Record<TaskAction, 'agent' | 'human' | 'system'> = {
  */
 export function awaitsHuman(task: Task): TaskGate | null {
   switch (task.status) {
+    // `backlog` and `manual` deliberately return null.
+    //
+    // The badge counts *decisions*, not *work*. Approving, reviewing and giving
+    // feedback are all seconds long and they unblock something already in flight —
+    // that is what deserves a number on a sidebar. A backlog is thirty things you
+    // wrote down; counting them makes the badge permanently large, and a badge that
+    // is always large is one you stop reading, which costs you the three that
+    // actually needed you. `manual` is the same argument from the other side: it is
+    // not a pending decision, it is work in progress — the human's `running`.
+    // Both are visible in the todo list and the monitor, neither is a gate.
+    case 'backlog':
+    case 'manual':
+    case 'dropped':
+      return null;
     case 'pending_approval':
       return 'approval';
     case 'pending_review':
@@ -143,6 +173,25 @@ export function applyAction(task: Task, action: TaskAction, payload: ActionPaylo
         },
       };
     }
+
+    case 'route_to_agent': {
+      // Routing is also where the executing role is chosen, since that is the same
+      // decision: "who does this" and "does an agent do this" are one question.
+      if (!payload.roleId) return { ok: false, error: 'route_to_agent needs a roleId — who should do it?' };
+      return { ok: true, patch: { status: 'draft', roleId: payload.roleId, ...(payload.tag ? { tag: payload.tag } : {}) } };
+    }
+
+    case 'route_to_manual':
+      return { ok: true, patch: { status: 'manual' } };
+
+    case 'complete_manual':
+      // Converges on the same review gate an agent's work goes through. The point of
+      // keeping a hand-done task in the system at all is its result and its feedback;
+      // routing it around the gate would throw away both.
+      return { ok: true, patch: { status: 'pending_review' } };
+
+    case 'drop':
+      return { ok: true, patch: { status: 'dropped' } };
 
     case 'approve':
       return { ok: true, patch: { status: 'running', error: undefined } };

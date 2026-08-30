@@ -31,12 +31,25 @@ export interface Owner {
 }
 
 export type TaskStatus =
+  /**
+   * 內容 recorded, nothing decided yet — the backlog.
+   *
+   * This is the entry state, not `draft`, because "write it down" and "start working
+   * on it" are different acts and conflating them means every note you take spends
+   * money on a drafting turn. It also assumes the agent is the one who will do it,
+   * which is not knowable at intake: some of this work is a phone call.
+   */
+  | 'backlog'
+  /** A person is doing this one themselves — the human's `running`. */
+  | 'manual'
   | 'draft'
   | 'pending_approval'
   | 'running'
   | 'pending_review'
   | 'archived'
-  | 'failed';
+  | 'failed'
+  /** Pruned from the backlog. Kept rather than deleted so the list stays honest. */
+  | 'dropped';
 
 export interface Task {
   id: string;

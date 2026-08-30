@@ -13,6 +13,7 @@ import { dispatchCodingTool } from './tools/dispatchCoding.js';
 import { createDelegateRoleTool } from './tools/delegateRole.js';
 import { threadsTrendTool } from './tools/threadsTrend.js';
 import { taskTools } from './tools/tasks.js';
+import { listTaskOwners, recoverOrphanedTasks } from './tasks/recover.js';
 import { threadsHotTool } from './tools/threadsHot.js';
 import { quoteCatalogTool } from './tools/quoteCatalog.js';
 import { createQuoteTool } from './tools/createQuote.js';
@@ -126,6 +127,8 @@ async function main() {
 
   // --- Rooms (multi-role meeting channels) ---
   await ensureDefaultRoom();
+  // Tasks the last process left running are orphans — see tasks/recover.ts.
+  await recoverOrphanedTasks(await listTaskOwners());
 
   // --- Start all channels ---
   for (const ch of channels) {

@@ -103,9 +103,53 @@ describe('task flow — guards', () => {
   });
 });
 
+describe('routing out of the backlog', () => {
+  it('starts a request in the backlog, not in a drafting turn', () => {
+    // Recording and starting are different acts. Conflating them means every note
+    // taken spends a metered turn, and presumes an agent is the one who will do it —
+    // which is not knowable when the request arrives.
+    const t = task({ status: 'backlog' });
+    expect(awaitsHuman(t)).toBeNull();
+    expect(applyAction(t, 'approve').ok).toBe(false);
+  });
+
+  it('needs to know who, when routing to an agent', () => {
+    const t = task({ status: 'backlog' });
+    expect(applyAction(t, 'route_to_agent').ok).toBe(false);
+    const out = applyAction(t, 'route_to_agent', { roleId: 'engineer' });
+    expect(out).toEqual({ ok: true, patch: expect.objectContaining({ status: 'draft', roleId: 'engineer' }) });
+  });
+
+  it('sends hand-done work through the same review gate', () => {
+    // The reason a phone call stays in the system at all is its result and its
+    // feedback; routing it around the gate would throw both away.
+    let t = task({ status: 'backlog' });
+    t = { ...t, ...(applyAction(t, 'route_to_manual') as { patch: Partial<Task> }).patch } as Task;
+    expect(t.status).toBe('manual');
+    // Work in progress, not a pending decision — so it must not sit in the badge.
+    expect(awaitsHuman(t)).toBeNull();
+
+    t = { ...t, ...(applyAction(t, 'complete_manual') as { patch: Partial<Task> }).patch } as Task;
+    expect(t.status).toBe('pending_review');
+    expect(awaitsHuman(t)).toBe('review');
+  });
+
+  it('prunes anything unfinished, and nothing finished', () => {
+    for (const status of ['backlog', 'manual', 'draft', 'failed'] as const) {
+      expect(applyAction(task({ status }), 'drop').ok).toBe(true);
+    }
+    expect(applyAction(task({ status: 'archived' }), 'drop').ok).toBe(false);
+    expect(applyAction(task({ status: 'running' }), 'drop').ok).toBe(false);
+  });
+});
+
 describe('awaitsHuman', () => {
   it('reports the open gate for every state', () => {
     const cases: [TaskStatus, string | null][] = [
+      // The badge counts decisions, not work — see the note in flow.ts.
+      ['backlog', null],
+      ['manual', null],
+      ['dropped', null],
       ['draft', null],
       ['pending_approval', 'approval'],
       ['running', null],

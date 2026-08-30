@@ -42,22 +42,24 @@ def test_full_flow(backend, fake_llm):
     assert created.status_code == 201
     task = created.json()["task"]
     task_id = task["id"]
-    assert task["status"] == "draft"
+    # Recording is not starting: a request lands in the backlog and waits for someone
+    # to decide how it gets done. And a backlog item is not a gate — the badge counts
+    # decisions that unblock work in flight, not everything ever written down.
+    assert task["status"] == "backlog"
     assert task["gate"] is None
     # The request is stored verbatim — the layer nothing is allowed to overwrite.
     assert task["content"] == "幫我查一下台灣的 AI 補助方案"
 
-    # --- 任務 → ○審核 -----------------------------------------------------------
+    # --- ○怎麼做 → 任務 → ○審核 --------------------------------------------------
     fake_llm.reset()
     fake_llm.enqueue(
         {"tool": "submit_task_spec", "args": {"taskId": task_id, "spec": "1. 查資料 2. 寫成報告"}},
         "已送審，等你核准。",
     )
-    requests.post(
-        f"{backend}/api/dispatch",
-        json={"roleId": "yale-agent", "text": f"幫任務 {task_id} 擬架構送審", "sessionKey": f"task:{task_id}"},
-        timeout=10,
-    )
+    # Routing to an agent is what starts the drafting turn — nothing dispatches here.
+    routed = requests.post(f"{backend}/api/tasks/{task_id}/route", json={"roleId": "yale-agent"}, timeout=10)
+    assert routed.status_code == 200
+    assert routed.json()["task"]["roleId"] == "yale-agent"
     pending = _wait_for_status(backend, task_id, "pending_approval")
     assert pending["gate"] == "approval"
 
@@ -181,12 +183,7 @@ def test_a_signed_in_users_task_is_visible_to_the_turn_working_on_it(backend_aut
         {"tool": "submit_task_spec", "args": {"taskId": task_id, "spec": "看得到就寫得出來"}},
         "送審了。",
     )
-    requests.post(
-        f"{backend_auth}/api/dispatch",
-        json={"roleId": "yale-agent", "text": "擬架構", "sessionKey": f"task:{task_id}"},
-        headers=hdr,
-        timeout=10,
-    )
+    requests.post(f"{backend_auth}/api/tasks/{task_id}/route", json={"roleId": "yale-agent"}, headers=hdr, timeout=10)
 
     deadline = time.time() + 20
     while time.time() < deadline:
@@ -223,3 +220,67 @@ def test_tasks_are_scoped_to_the_signed_in_user(backend_auth, fake_llm):
     assert not any(t["id"] == made["id"] for t in requests.get(f"{backend_auth}/api/tasks", headers=b, timeout=10).json()["tasks"])
     # Knowing the id is not enough — the storage path itself is scoped.
     assert requests.get(f"{backend_auth}/api/tasks/{made['id']}", headers=b, timeout=10).status_code == 404
+
+
+def test_hand_done_work_goes_through_the_same_review_gate(backend, fake_llm):
+    """A phone call is still a task: it has a result and it earns feedback.
+
+    Routing it around the review gate would throw away both, which is the only reason
+    to keep hand-done work in the system at all.
+    """
+    fake_llm.reset()
+    task_id = requests.post(
+        f"{backend}/api/tasks", json={"content": "跟客戶談報價範圍"}, timeout=10
+    ).json()["task"]["id"]
+
+    manual = requests.post(f"{backend}/api/tasks/{task_id}/route", json={}, timeout=10)
+    assert manual.json()["task"]["status"] == "manual"
+    # Work in progress, not a pending decision — it must not sit in the badge.
+    assert manual.json()["task"]["gate"] is None
+
+    # Nothing recorded yet, so there is nothing to review.
+    assert requests.post(f"{backend}/api/tasks/{task_id}/complete", timeout=10).status_code == 409
+
+    fake_llm.reset()
+    fake_llm.enqueue(
+        {"tool": "add_task_result", "args": {"taskId": task_id, "title": "通話紀錄", "kind": "note", "body": "談定三個模組"}},
+        "記好了。",
+    )
+    requests.post(
+        f"{backend}/api/dispatch",
+        json={"roleId": "yale-agent", "text": "幫我記一下通話結果", "sessionKey": f"task:{task_id}"},
+        timeout=10,
+    )
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if requests.get(f"{backend}/api/tasks/{task_id}", timeout=10).json()["results"]:
+            break
+        time.sleep(0.2)
+
+    done = requests.post(f"{backend}/api/tasks/{task_id}/complete", timeout=10)
+    assert done.json()["task"]["status"] == "pending_review"
+    assert done.json()["task"]["gate"] == "review"
+
+
+def test_backlog_items_do_not_inflate_the_badge(backend, fake_llm):
+    """A badge that is always large is one you stop reading."""
+    fake_llm.reset()
+    for i in range(3):
+        requests.post(f"{backend}/api/tasks", json={"content": f"之後再說 {i}"}, timeout=10)
+    waiting = requests.get(f"{backend}/api/tasks?awaitingHuman=true", timeout=10).json()["tasks"]
+    assert all(t["status"] != "backlog" for t in waiting)
+
+
+def test_monitor_flags_a_task_the_process_is_not_actually_running(backend, fake_llm):
+    """The property that makes the monitor worth opening.
+
+    `running` on disk only means someone pressed approve; it stays true after the
+    process doing the work is gone. Reporting such a task as "executing" is how a
+    dashboard ends up lying in the direction of everything being fine.
+    """
+    rows = requests.get(f"{backend}/api/tasks-monitor", timeout=10).json()
+    assert "live" in rows and "tasks" in rows
+    for t in rows["tasks"]:
+        # Nothing is mid-turn in a quiet backend, so nothing may claim to be live.
+        assert t["livePhase"] is None
+        assert t["stale"] is (t["status"] in ("running", "draft"))

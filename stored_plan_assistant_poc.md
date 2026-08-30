@@ -168,54 +168,49 @@ CLAUDE.md 自己寫著「這種東西一個就夠了」。
 
 ## 4. 分期
 
-### 期 1 — 任務狀態機（後端，~3 天，完全不動 UI）
+### 已完成
 
-- [ ] `src/tasks/types.ts` — Task / TaskResult / Owner / TaskStore 介面
-- [ ] `src/tasks/flow.ts` — 狀態機（轉場、退回上限 3、失敗路徑）
-- [ ] `src/tasks/local.ts` — `.tasks/<ownerSub>/<id>.json`
-- [ ] `src/tasks/index.ts` — factories + `getTaskStore()` + `listTaskStores()`
-- [ ] agent 工具：`create_task` / `submit_task_spec` / `submit_result`
-- [ ] REST：`GET /api/tasks`、`POST /api/tasks/:id/{approve,reject,accept,feedback}`、`GET /api/task-stores`
-- [ ] 核准 → 走 `/api/dispatch` 起回合，跑在子 session `task:<id>`
-- [ ] `AgentEvent` 加 `task:*`
-- [ ] 回饋注入 `buildSystemPrompt`（tag = 角色＋任務類型，同 tag 最近 5 條）
-- [ ] `skills/task-flow/SKILL.md`
-- [ ] 順手：`ownerSub` 補進 `UsageEntry` / room / session
-- [ ] **✅ 驗收：用現有聊天介面把整條 flow 走一遍**
+| 期 | 內容 |
+|---|---|
+| 1 | 任務狀態機（`src/tasks/`）＋ 六個 agent 工具 ＋ REST。真模型驗收過 |
+| 1.5 | Next.js → Vite。實跑驗過，含 monolith 形態 |
+| 2 | 四張關卡卡片、手機版、內容入口（含語音） |
+| 2.5 | **backlog / manual**、重啟收斂、四個 view（我的任務／Todo／成果／監控） |
 
-> **分工要守住**：agent 有工具**送進** gate，人有 endpoint **通過** gate。
-> agent 不能自己核准自己 —— 這條界線就是之後三張卡片能成立的原因。
+### 期 2.5 加的東西（2026-08-30）
 
-### 期 1.5 — Vite 遷移（~1 天）
+起因是實際用起來之後發現的三件事。
 
-排在這裡而不是最後，因為期 2/3 是四五天的新 UI：先換再寫，只寫一次、
-而且是在最終的棧上寫。HMR 也快很多。
+**「記錄下來」跟「開始做」被拆開了。** 原本 `POST /api/tasks` 一收到就派工擬架構
+—— 那等於每記一件事就花一次錢，而且假設每件事都由 agent 做。新的起點是 `backlog`：
+內容進來就躺著，等一個路由決定。
 
-- [ ] 照 `eai-erp-web` 的形狀（**不要用 CRA，已不維護**）
-- [ ] 元件完全不動（純 React + Tailwind + shadcn）；只換入口、建置、env 命名
-- [ ] Vite 預設輸出 `dist/`，**正好對上 `WEB_DIST`** → `out/`→`dist/` 改名 hack 消失
-- [ ] 清掉 `zbpack.json` 那個「別刪這檔」的地雷
+**`manual` 是「人的 running」。** 有些工作 agent 做不了（跟客戶談）。它還是一張任務，
+而且**匯流回同一道成果確認關卡** —— 把人做的事排除在外，等於丟掉它的成果與回饋，
+而那才是把它留在系統裡的唯一理由。
 
-### 期 2 — Gate UI（~2 天）
+**徽章數的是「決定」，不是「工作」。** `backlog` 與 `manual` 刻意**不算** open gate。
+審核／確認／回饋都是幾秒鐘、而且會解開已經在跑的東西 —— 那才值得一個數字。
+backlog 是你寫下的三十件事，算進去徽章永遠是 30，然後你就不看它了，
+代價是真正需要你的那三件被埋掉。
 
-- [ ] 任務清單（按 status 分組，「等你」的排最前）
-- [ ] 三張卡：審核（✓/✗＋理由）、編輯（可改 result 再 ✓）、回饋（純輸入）
-- [ ] 手機版 layout（sidebar 已有 Sheet 抽屜，接著改）
-- [ ] 「內容」入口：打字 / 語音（`useSpeech.ts`）/ 拍照（`/api/describe`）—— **預設語音**
+**監控要能信才有用。** `running` 只代表「有人按過核准」，行程沒了它還是 `running`。
+所以有兩層：啟動時掃一遍把孤兒判失敗（`tasks/recover.ts`），以及行程內真的追蹤
+在跑的回合（`tasks/live.ts`）。兩者對不上就是要顯示的異常（`stale`）。
+只掃 `running` 是刻意的 —— 它只能由按下核准抵達，孤兒沒有歧義；`draft` 可以合法地
+短暫停留，`backlog`/`manual` 根本不由行程支撐。
 
-### 期 3 — 推播與 PWA（~2 天）
+### 之後
 
-- [ ] `needs_attention` 事件（帶 taskId + 哪個 gate）
-- [ ] VAPID + `.push/` 訂閱存放 + `web-push` 送出 + 410 端點清理
-- [ ] `vite-plugin-pwa`：manifest + SW + precache
-- [ ] `push` → 通知 + `navigator.setAppBadge()`；點擊 deep link 到卡片
-- [ ] **需要一個 HTTPS 網址** —— SW 強制 secure context，`http://192.168.x.x` 註冊不了
+| | 內容 | 觸發條件 |
+|---|---|---|
+| PWA | 推播 + badge + manifest | 需要一個 HTTPS 入口 |
+| **SQLite** | `TaskStore` 的第二個 backend | **監控需要一個全掃答不出來的聚合查詢，或出現第二個會寫同一筆的地方**。現在做等於付一次遷移去解還沒發生的問題 |
+| 多使用者實作 | 見 `stored_design_multi_user.md` | 第二個人要進來 |
+| `erp.ts` | yerp 當 source | 真的要用 ERP 當唯一清單時 |
 
-### 之後（不排期）
-
-多使用者實作、`erp.ts` 後端、LINE channel、iOS 驗證、Capacitor。
-
----
+> **資料庫不是持久化的替代品。** SQLite 檔放在 ephemeral 容器裡，跟 JSON 檔一樣會消失。
+> 掛 volume 跟上 DB 是兩件獨立的事，而且掛 volume 要先做。
 
 ## 5. 記著但不擋 POC 的兩個風險
 

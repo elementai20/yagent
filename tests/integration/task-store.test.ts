@@ -24,7 +24,7 @@ describe('local task store', () => {
     // Knowing the id is not enough — the path itself is scoped.
     expect(await store.get(mine.id, other)).toBeNull();
     expect(await store.update(mine.id, { status: 'archived' }, other)).toBeNull();
-    expect((await store.get(mine.id, yale))?.status).toBe('draft');
+    expect((await store.get(mine.id, yale))?.status).toBe('backlog');
   });
 
   it('refuses an owner id it would have to mangle, rather than mangling it', async () => {

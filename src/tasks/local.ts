@@ -95,7 +95,7 @@ export function createLocalTaskStore(): TaskStore {
       const task: Task = {
         id: newId('t'),
         title: input.title.trim() || '未命名任務',
-        status: 'draft',
+        status: 'backlog',
         content: input.content,
         spec: input.spec ?? '',
         roleId: input.roleId,

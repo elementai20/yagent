@@ -33,6 +33,7 @@ import { act, emitTaskUpdate } from '../tasks/service.js';
 import { awaitsHuman } from '../tasks/flow.js';
 import { resolveOwner } from '../tasks/owner.js';
 import { listUnusableFor } from '../coding-agent/unusable.js';
+import { listLive, isLive, markDone, markLive } from '../tasks/live.js';
 import type { Owner, Task, TaskStatus } from '../tasks/types.js';
 import type { TaskAction } from '../tasks/flow.js';
 
@@ -425,7 +426,9 @@ async function handleApi(
       owner,
     );
     emitTaskUpdate(task, { channel: 'web' });
-    if (body.draft !== false && dispatch) void startSpecDrafting(task, dispatch, owner);
+    // Recording is no longer dispatching. A note lands in the backlog and waits for a
+    // routing decision — otherwise every thing you write down costs a drafting turn,
+    // and it presumes an agent will do it, which is not knowable at intake.
     sendJson(res, 201, { task: { ...task, gate: awaitsHuman(task) } });
     return true;
   }
@@ -443,6 +446,46 @@ async function handleApi(
     // `gate` is derived once here so the badge count and the list ordering agree with
     // the task:update events, instead of each re-deriving the rule.
     sendJson(res, 200, { tasks: tasks.map((t) => ({ ...t, gate: awaitsHuman(t) })) });
+    return true;
+  }
+
+  // 任務監控 — what is actually happening right now, across every task.
+  //
+  // The one thing that makes this worth opening: `stale` marks a task the *store* calls
+  // running while this process holds no turn for it. That combination is an orphan, and
+  // reporting it as "executing" is how a monitor becomes a dashboard that lies.
+  if (pathname === '/api/tasks-monitor' && req.method === 'GET') {
+    const all = await getTaskStore().list({}, owner);
+    const live = listLive();
+    sendJson(res, 200, {
+      live,
+      tasks: all.map((t) => {
+        const turn = isLive(t.id);
+        return {
+          ...t,
+          gate: awaitsHuman(t),
+          livePhase: turn?.phase ?? null,
+          liveSince: turn?.since ?? null,
+          stale: (t.status === 'running' || t.status === 'draft') && !turn,
+        };
+      }),
+    });
+    return true;
+  }
+
+  // 成果列表 — every deliverable across every task, newest first.
+  if (pathname === '/api/results' && req.method === 'GET') {
+    const store = getTaskStore();
+    const tasks = await store.list({}, owner);
+    const rows = (
+      await Promise.all(
+        tasks.map(async (t) =>
+          (await store.listResults(t.id, owner)).map((r) => ({ ...r, taskTitle: t.title, taskStatus: t.status })),
+        ),
+      )
+    ).flat();
+    rows.sort((a, b) => b.createdAt - a.createdAt);
+    sendJson(res, 200, { results: rows });
     return true;
   }
 
@@ -467,7 +510,12 @@ async function handleApi(
     }
 
     if (action && req.method === 'POST') {
-      let body: { reason?: string; feedback?: string; results?: { id: string; title?: string; body?: string; url?: string }[] };
+      let body: {
+        reason?: string;
+        feedback?: string;
+        roleId?: string;
+        results?: { id: string; title?: string; body?: string; url?: string }[];
+      };
       try {
         body = JSON.parse((await readBody(req)).toString() || '{}');
       } catch {
@@ -508,15 +556,29 @@ async function handleApi(
         return true;
       }
 
-      const flowAction = { approve: 'approve', reject: 'reject', accept: 'accept', feedback: 'give_feedback', retry: 'retry' }[
-        action
-      ] as TaskAction | undefined;
+      const flowAction = {
+        approve: 'approve',
+        reject: 'reject',
+        accept: 'accept',
+        feedback: 'give_feedback',
+        retry: 'retry',
+        route: body.roleId ? 'route_to_agent' : 'route_to_manual',
+        complete: 'complete_manual',
+        drop: 'drop',
+      }[action] as TaskAction | undefined;
       if (!flowAction) {
         sendJson(res, 404, { error: `unknown task action "${action}"` });
         return true;
       }
 
-      const out = await act(taskId, flowAction, { reason: body.reason, feedback: body.feedback }, owner, 'web');
+      // Same rule the agent's submit_for_review follows: a review gate with nothing
+      // behind it wastes the one interaction this design spends a person's attention on.
+      if (flowAction === 'complete_manual' && (await store.listResults(taskId, owner)).length === 0) {
+        sendJson(res, 409, { error: '還沒有任何成果 —— 先記錄你做出了什麼，再標記完成。' });
+        return true;
+      }
+
+      const out = await act(taskId, flowAction, { reason: body.reason, feedback: body.feedback, roleId: body.roleId }, owner, 'web');
       if (!out.ok || !out.task) {
         // A guard rejection is the client's fault (a stale card, a double tap), not a
         // server error — 409 so the UI can just refetch instead of showing a crash.
@@ -531,6 +593,9 @@ async function handleApi(
       // nobody would ever read, because nothing dispatches a turn — so 退回 was a
       // button that recorded an opinion and stopped the flow dead.
       if (flowAction === 'reject' && dispatch) void startSpecDrafting(out.task, dispatch, owner);
+      // Routing to an agent is the moment work actually starts — the drafting turn
+      // that used to fire at intake now fires here, once someone has decided.
+      if (flowAction === 'route_to_agent' && dispatch) void startSpecDrafting(out.task, dispatch, owner);
 
       sendJson(res, 200, { task: { ...out.task, gate: awaitsHuman(out.task) } });
       return true;
@@ -676,11 +741,14 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
     `## 已核准的任務架構\n${task.spec}\n\n` +
     `完成後：每一份交付物用 add_task_result 記錄，全部記錄完再呼叫 submit_for_review。` +
     `不要自己判定驗收通過 —— 那是人的工作。`;
+  markLive(task.id, 'executing');
   try {
     await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
     await failIfStuck(task.id, 'running', owner, '執行');
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
+  } finally {
+    markDone(task.id);
   }
 }
 
@@ -703,11 +771,14 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
     `先用 get_task 讀完整內容，擬好之後用 submit_task_spec 送審。` +
     `spec 要寫清楚做什麼、順序、會碰到什麼、以及你做了哪些假設 —— 假設是審核最常擋下來的地方。` +
     `送審之後停下來，不要自己往下執行。`;
+  markLive(task.id, 'drafting');
   try {
     await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
     await failIfStuck(task.id, 'draft', owner, '擬稿');
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
+  } finally {
+    markDone(task.id);
   }
 }
 
