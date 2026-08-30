@@ -90,6 +90,32 @@ def backend_two_users(fake_llm):
 
 
 @pytest.fixture(scope="session")
+def backend_operator(fake_llm, tmp_path_factory):
+    """Two people on the allowlist, **one** of them the operator, host tools left ON.
+
+    This is the configuration the startup guard used to refuse outright, and refusing
+    it is why the second account was never exercised against a realistic setup: the
+    only way to admit a second person was to turn shell / PROJECTS_ROOT / the coding
+    harness off for the operator as well. `src/capabilities.ts` splits "may sign in"
+    from "may reach this machine", so the interesting shape is finally bootable — and
+    it is the shape a real deploy would have.
+    """
+    projects = tmp_path_factory.mktemp("projects")
+    (projects / "somerepo").mkdir()
+    (projects / "somerepo" / "README.md").write_text("machine-disk-only\n", encoding="utf-8")
+    yield from _boot_backend(
+        fake_llm,
+        {
+            **AUTH_ENV,
+            "AUTH_ALLOWED_EMAILS": "yale@example.com,second@example.com",
+            "AUTH_OPERATOR_EMAILS": "yale@example.com",
+            "PROJECTS_ROOT": str(projects),
+            "ALLOW_CODING_AGENT": "true",
+        },
+    )
+
+
+@pytest.fixture(scope="session")
 def backend_auth_split(fake_llm):
     """The gate on *and* a separately-deployed frontend (WEB_ORIGIN set).
 

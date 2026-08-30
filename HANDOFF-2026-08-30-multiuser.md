@@ -13,8 +13,8 @@
 |---|---|
 | 分支 | `refactor/vite_multiUser_stateFlow_pwa`（**沒有 push**，remote 是公開 repo）|
 | 狀態 | 設計文件的期 0–3 全部做完；**期 4（能力按 operator）2026-08-30 晚補上** |
-| 檢查 | vitest **182** ＋ tsc ＋ pytest **47** 全綠；兩邊 build 綠 |
-| 實跑 | 真 workspace 複本上開機遷移、以搬遷後的 sub 登入拿回 21 個 session |
+| 檢查 | vitest **189** ＋ tsc ＋ pytest **51** 全綠；兩邊 build 綠 |
+| 實跑 | 開機遷移、雙人登入、**docker 沙箱雙人實跑**（見 §5.1）|
 
 **這條線是 auth 那輪的續集**：auth 做的是「門」（誰進得來），這輪做的是門後面的
 「牆」（進來之後誰看得到誰的東西）。
@@ -139,6 +139,42 @@ AUTH_OPERATOR_EMAILS=yale918@gmail.com   # AUTH_ALLOWED_EMAILS 的子集
 以及**委派的子回合**全部經過它。另外補了 `/api/files` ——它是 `PROJECTS_ROOT`
 唯一不經過工具的出口，而且前端不帶 `root` 參數時預設會掃兩個根。
 
+還有 `POST /api/roles/:id`（原本的漏點 #11，**現在拍板了**）：讀開放、寫只有 operator。
+`saveRole` 寫的是 `roles/roles.json`，一個路徑上沒有任何 owner 目錄的 repo 檔 ——
+它是公司設定，跟 `PROJECTS_ROOT` 同一類「本來就共用」，不是忘了分割的個人資料。
+所以 guest 改它會改到**operator 的回合**（每個角色的模型、harness、工具白名單）。
+它**不是**提權路徑（`agent.ts` 的 operator 過濾跑在 `role.tools` 之後，
+guest 把 `shell` 加進白名單也照樣被剝掉），理由只是「一個人能替所有人改寫的共用設定，
+歸 operator」。要做成按人覆寫是一個真的功能，不是一行。
+
+### 5.1 `shell` 是條件式的 —— 而且 docker 已經解決了第二個人的問題
+
+第一版的 `HOST_TOOLS` 無條件包含 `shell`，但 `startupGuard.ts` 兩個檔案之外早就寫著
+docker / e2b 是安全的。**兩處對同一件事意見不一致，而嚴格的那邊是錯的那邊**：
+它擋掉了唯一一個「可以安全分享」的通主機能力。
+
+閘門的理由查證過，是真的：沙箱 key 是 `${ownerSub}.${sessionKey}`
+（`sandbox/types.ts`），唯一的掛載是那個 owner 自己的工作區，容器跑
+`--cap-drop ALL --security-opt no-new-privileges --read-only`，而且
+**一個環境變數都沒傳進去** —— 裡面沒有 operator 的任何金鑰。
+
+**2026-08-30 晚實跑**（`SHELL_BACKEND=docker`，真 docker daemon，兩個 owner 同一個
+sessionKey `cli`）：
+
+```
+A 寫入 → A 的機密        B 寫入 → B 的機密
+A 讀回 → A 的機密        ✅ 沒被 B 蓋掉
+A 的容器看得到的檔案 → secret.txt   （只有自己的）
+容器裡的憑證數量 → 0     ✅
+實際容器 → yagent-sbx-user-a.cli / yagent-sbx-user-b.cli   ← 兩個，不是一個
+```
+
+最後一行正是 §2 表格裡「第二個人接手第一個人還活著的容器」那條，現在證實堵住了。
+
+**所以那個結論要改**：讓第二個人能用 `shell`，**不需要**那個沒設計的「每人自帶憑證」，
+只需要 `SHELL_BACKEND=docker`。真的沒救的只剩兩項 ——
+`dispatch_coding_task`（花你的訂閱）和 `PROJECTS_ROOT`（機器的磁碟）。
+
 ⚠️ **這是「檢查」，不是「路徑」**，跟這輪的核心原則相反 —— 但 `shell` 沒有別的地方
 可以指。所以緩解方式是這個 repo 已經在用的那招（`isPublicApiPath()`）：
 把**受限的東西**列成一份名單 `HOST_TOOLS`，`tests/unit/capabilities.test.ts`
@@ -179,21 +215,24 @@ AUTH_OPERATOR_EMAILS=yale918@gmail.com   # AUTH_ALLOWED_EMAILS 的子集
 
 ## 7. 沒做 / 沒驗證的事（照實記）
 
-- **第二個人可以登入，你自己的工具也還在，但他仍然用不了那三項。**
-  期 4 把「全機器關掉」換成「只有 operator 有」，所以現在**可以**在工具全開的狀態下
-  測第二個帳號了。沒變的是：guest 完全碰不到 shell / coding harness / `PROJECTS_ROOT`。
-  要讓他也能用，需要**每人自己帶憑證** —— 仍然沒設計，而且那才是真正的大工程。
+- **第二個人可以登入，你自己的工具也還在。`shell` 他也能用了** —— 只要
+  `SHELL_BACKEND=docker`（見 §5.1，已實跑）。真的給不了的只剩
+  `dispatch_coding_task` 和 `PROJECTS_ROOT`，那兩項要「每人自己帶憑證」，仍然沒設計。
 - **`POST /api/roles/:id` 誰都能改全公司設定**（漏點 #11）。大概是刻意共用，
   同 `roles.json` / `skills/` / `knowledge/` —— 但沒有人明確決定過。
 - **從來沒有兩個真人同時用過。** 雙人路徑全部是 pytest 用兩把 JWT 驗的
   （`tests/api/test_multi_user.py`），不是兩台裝置兩個 Google 帳號。
   **這是現在該做的下一件事** —— 期 4 就是為了讓它做得成而做的。
-- **`AUTH_OPERATOR_EMAILS` 的行為沒有 pytest 層的覆蓋。** vitest 釘了解析規則、
-  工具過濾、委派不能提權（`tests/unit/capabilities.test.ts`、
-  `tests/integration/ownership.test.ts`），但沒有一個 pytest 用 guest 的 JWT 去打
-  `/api/files?root=projects` 確認拿到 403。
-- **`SHELL_BACKEND=docker` 的雙人情境沒實跑過。** 容器命名與掛載的邏輯改了，
-  單元測試釘住 key 的形狀，但沒有真的起過兩個容器。
+- ~~`AUTH_OPERATOR_EMAILS` 沒有 pytest 覆蓋~~ **已補**：`tests/api/test_operator_capabilities.py`
+  ＋ `backend_operator` fixture（兩人白名單、一個 operator、**主機工具全開** —— 那正是
+  期 4 之前開不起來、所以從來沒被測過的那個設定）。四個測試都驗證過「把
+  `isOperator` 改成永遠 true 就會紅」。
+  ⚠️ 過程中撞到兩個坑，都記在測試檔的 docstring 裡：`saveRole` 解析的是 cwd 的
+  `./roles/roles.json`（不是 `WORKSPACE_DIR`），所以成功的寫入會改到開發者的 repo 檔 ——
+  這大概就是這個端點一直沒有測試的原因；還有 `/api/dispatch` 回 202 之後回合還在背景跑，
+  helper 提早返回會讓那個回合吃掉**下一個測試檔**排隊的假回覆（症狀是每次跑都換一個
+  無關的測試失敗）。
+- ~~`SHELL_BACKEND=docker` 的雙人情境沒實跑過~~ **已實跑**，見 §5.1。
 - **前端一行都沒動**，所以 UI 上沒有任何「這是誰的」的呈現。目前不需要（每個人
   只看得到自己的），但將來若要顯示擁有者就得動。
 

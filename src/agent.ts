@@ -11,7 +11,7 @@ import { budgetGate, describeBudget } from './usage/index.js';
 import { llmProvider, meterLlm } from './usage/meter.js';
 import { config } from './config.js';
 import { toolWorkspace } from './owner.js';
-import { HOST_TOOLS, isOperator } from './capabilities.js';
+import { isOperator, restrictedTools } from './capabilities.js';
 import { feedbackSection } from './tasks/feedback.js';
 import { getTaskStore } from './tasks/index.js';
 import type { Owner } from './owner.js';
@@ -301,7 +301,10 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     // (which is why `delegate_to_role` passing the caller's owner is load-bearing for
     // this filter and not only for storage — a sub-turn running as someone else would
     // be handed someone else's capabilities).
-    if (!isOperator(owner)) tools = tools.filter((t) => !HOST_TOOLS.has(t.function.name));
+    if (!isOperator(owner)) {
+      const denied = restrictedTools();
+      tools = tools.filter((t) => !denied.has(t.function.name));
+    }
     // A turn running one of *this* system's tasks must not see eai-erp's todo tools.
     // They are a different backlog in a different service, and they look enough like
     // the task tools that a model reaches for them: measured, an execution turn called

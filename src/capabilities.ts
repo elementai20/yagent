@@ -42,11 +42,15 @@ import { SOLO_OWNER, type Owner } from './owner.js';
  */
 
 /**
- * The tools a non-operator never sees.
+ * Every tool that *can* reach the host — the catalogue, not the verdict.
  *
  * Named rather than derived, because "reaches the host" is not a property of the
  * `Tool` interface and inventing a flag for it would put the decision back in each
- * tool file — which is where "someone remembered" failures live.
+ * tool file — which is where "someone remembered" failures live. This is what the
+ * drift guard in `tests/unit/capabilities.test.ts` pins against the registry.
+ *
+ * What a guest is actually denied is {@link restrictedTools}, which is this set minus
+ * anything the current configuration has already made safe.
  */
 export const HOST_TOOLS: ReadonlySet<string> = new Set([
   'shell',
@@ -57,6 +61,36 @@ export const HOST_TOOLS: ReadonlySet<string> = new Set([
 
 export function hostToolNames(): string[] {
   return [...HOST_TOOLS];
+}
+
+/**
+ * The tools a non-operator does not get **under the current configuration**.
+ *
+ * `shell` is conditional, and getting that wrong was a real over-restriction: the
+ * first version of this module denied it unconditionally while `startupGuard.ts` —
+ * two files away — already said `docker` and `e2b` are fine. Two places in one
+ * codebase disagreeing about whether a sandboxed shell reaches the host is exactly
+ * the kind of drift that makes a security boundary untrustworthy, and here the strict
+ * side was also the wrong side: it withheld the one host-reaching capability that
+ * *is* safely shareable.
+ *
+ * The guard's reasoning checks out, which is why this defers to it. Under `docker`
+ * the sandbox is keyed `${ownerSub}.${sessionKey}` (`sandbox/types.ts`), the only
+ * mount is that owner's own tool workspace, the container runs `--cap-drop ALL
+ * --security-opt no-new-privileges --read-only`, and **no environment is passed in**
+ * — so it holds none of the operator's credentials. That is not "the host with extra
+ * steps"; it is compute with the caller's own directory attached.
+ *
+ * The consequence is worth stating plainly, because the handoff files it under a much
+ * larger heading: giving a second person `shell` does **not** need the undesigned
+ * per-user-credentials work. It needs `SHELL_BACKEND=docker`. Only
+ * `dispatch_coding_task` (spends the operator's subscription) and `PROJECTS_ROOT`
+ * (the machine's disk) genuinely have no per-person form.
+ */
+export function restrictedTools(): ReadonlySet<string> {
+  const out = new Set(HOST_TOOLS);
+  if (config.shellBackend !== 'host') out.delete('shell');
+  return out;
 }
 
 /**
@@ -116,11 +150,13 @@ export function describeOperators(): string {
     return '[caps] auth off — one shared workspace, host tools available to it.';
   }
   const ops = operatorEmails();
+  const restricted = restrictedTools();
   const on = hostToolNames().filter(
     (n) =>
-      (n === 'shell' && config.allowShell) ||
-      (n === 'dispatch_coding_task' && config.allowCodingAgent) ||
-      ((n === 'list_project_files' || n === 'read_project_file') && !!config.projectsRoot),
+      restricted.has(n) &&
+      ((n === 'shell' && config.allowShell) ||
+        (n === 'dispatch_coding_task' && config.allowCodingAgent) ||
+        ((n === 'list_project_files' || n === 'read_project_file') && !!config.projectsRoot)),
   );
   if (!on.length) return '[caps] no host-reaching tools are on.';
   if (!ops.length) {

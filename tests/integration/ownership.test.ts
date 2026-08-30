@@ -451,6 +451,30 @@ describe('host capabilities are the operator’s (期 4)', () => {
     }
   });
 
+  it('gives the guest shell back when the sandbox makes it safe', async () => {
+    // Not a loosening for its own sake: under SHELL_BACKEND=docker the container is
+    // keyed by owner, mounts only that owner's workspace and receives no environment,
+    // which is the same reasoning the startup guard already used to let docker pass.
+    // This is what makes "the second person can use tools" a config change rather
+    // than the per-user-credentials work the handoff files it under.
+    const { runTurn, ToolRegistry } = await loadStack({ ...AUTH_ON, SHELL_BACKEND: 'docker' });
+    fakeLlm().reset();
+    fakeLlm().enqueue({ text: 'ok' });
+    await runTurn(hostToolRegistry(ToolRegistry), {
+      sessionKey: 'caps-docker',
+      text: 'go',
+      channelName: 'web',
+      owner: { sub: 'sub-guest', email: 'guest@example.com' },
+    });
+    const names = fakeLlm()
+      .lastRequest()!
+      .body.tools.map((t: any) => t.function.name);
+    expect(names).toContain('shell');
+    // The other two are unchanged — no backend setting makes them per-person.
+    expect(names).not.toContain('dispatch_coding_task');
+    expect(names).not.toContain('read_project_file');
+  });
+
   it('does not let a guest get host tools back by delegating', async () => {
     // The escalation the delegation-owner fix is load-bearing for. A sub-turn that
     // ran as `solo` would be an operator (the CLI exemption), so a guest could have

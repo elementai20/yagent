@@ -259,6 +259,26 @@ async function handleApi(
   const roleMatch = pathname.match(/^\/api\/roles\/([^/]+)$/);
   if (roleMatch && req.method === 'POST') {
     const id = decodeURIComponent(roleMatch[1]);
+    // Reading the roster stays open — everyone needs it to talk to a role, and the
+    // system prompt lists it anyway. Writing does not, and this is the first time
+    // anyone has actually decided that rather than inheriting it.
+    //
+    // `saveRole` writes `roles/roles.json`, a repo file with no owner directory
+    // anywhere in its path: it is company configuration, the same class of thing as
+    // `PROJECTS_ROOT` — shared by construction, not per-person data that someone
+    // forgot to partition. So a guest editing it changes the *operator's* turns:
+    // every role's model, coding harness and tool allowlist, for everyone.
+    //
+    // It is not a privilege-escalation route — `agent.ts` applies the operator filter
+    // *after* `role.tools`, so adding `shell` to a role's allowlist still gets it
+    // stripped for a non-operator. The reason is plainer: shared config that one
+    // person can rewrite for everyone belongs with the other things only the operator
+    // holds. Making it per-person instead is a real feature (per-owner role
+    // overrides), not a one-line change, and nobody has asked for it.
+    if (!isOperator(owner)) {
+      sendJson(res, 403, { error: 'role settings are shared company config — operator only' });
+      return true;
+    }
     try {
       const body = (await readBody(req)).toString('utf8');
       const patch = (body ? JSON.parse(body) : {}) as RolePatch;

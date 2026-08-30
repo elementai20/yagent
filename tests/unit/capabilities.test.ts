@@ -93,6 +93,57 @@ describe('operator resolution', () => {
   });
 });
 
+describe('what a guest is actually denied', () => {
+  it('withholds a host-backed shell', async () => {
+    const { restrictedTools } = await caps({ SHELL_BACKEND: 'host' });
+    expect(restrictedTools().has('shell')).toBe(true);
+  });
+
+  for (const backend of ['docker', 'e2b']) {
+    it(`hands back shell under SHELL_BACKEND=${backend}`, async () => {
+      // The over-restriction this replaced: `shell` was denied unconditionally while
+      // startupGuard.ts, two files away, already treated docker/e2b as safe. The
+      // guard is right — the sandbox is keyed `${ownerSub}.${sessionKey}`, mounts
+      // only that owner's workspace, drops all caps, and gets no environment, so it
+      // carries none of the operator's credentials. Denying it withheld the one
+      // host-reaching capability that is safely shareable, and made a second person's
+      // shell look like it needed the undesigned per-user-credentials work.
+      const { restrictedTools } = await caps({ SHELL_BACKEND: backend });
+      expect(restrictedTools().has('shell')).toBe(false);
+    });
+  }
+
+  it('never hands back the two that have no per-person form', async () => {
+    // dispatch_coding_task spends the operator's subscription; PROJECTS_ROOT is the
+    // machine's disk. No backend setting makes either of them per-person.
+    for (const backend of ['host', 'docker', 'e2b']) {
+      const { restrictedTools } = await caps({ SHELL_BACKEND: backend });
+      for (const t of ['dispatch_coding_task', 'list_project_files', 'read_project_file']) {
+        expect(restrictedTools().has(t)).toBe(true);
+      }
+    }
+  });
+
+  it('stays consistent with the startup guard about what reaches the host', async () => {
+    // The actual invariant: the guard refuses to boot on exactly the capabilities a
+    // guest is denied. If these two ever disagree again, one of them is lying.
+    for (const backend of ['host', 'docker']) {
+      await freshEnv({
+        AUTH_ALLOWED_EMAILS: 'a@example.com,b@example.com',
+        AUTH_OPERATOR_EMAILS: 'a@example.com,b@example.com',
+        ALLOW_SHELL: 'true',
+        SHELL_BACKEND: backend,
+        PROJECTS_ROOT: undefined,
+        ALLOW_CODING_AGENT: 'false',
+      });
+      const { restrictedTools } = await import('../../src/capabilities.js');
+      const { hostReachingCapabilities } = await import('../../src/startupGuard.js');
+      const guardFlagsShell = hostReachingCapabilities().some((c) => c.what.includes('ALLOW_SHELL'));
+      expect(guardFlagsShell).toBe(restrictedTools().has('shell'));
+    }
+  });
+});
+
 describe('HOST_TOOLS drift guard', () => {
   it('names every registered tool that can reach outside the workspace', async () => {
     // The failure this catches is a *future* one: someone adds a tool that shells out
