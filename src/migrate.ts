@@ -117,4 +117,14 @@ export async function migrateToPerOwner(): Promise<void> {
     console.log(`[migrate] ${store}: ${files.length} 個檔案 → ${store}/${sub}/`);
   }
   console.log(`[migrate] 舊格式資料歸給 ${sub}（${why}）`);
+  if (sub !== SOLO_OWNER.sub) {
+    // Worth saying out loud rather than leaving to be discovered: CLI and Discord have
+    // no signed-in user, so they run as `solo` for good. Their history is now under a
+    // different owner than theirs and they will start empty. That is inherent to
+    // per-owner storage, not a migration bug — but it looks exactly like data loss.
+    console.log(
+      `[migrate] 注意：CLI 與 Discord 沒有登入者，永遠是 solo —— 它們的歷史現在在 ${sub} 底下，\n` +
+        `[migrate]       所以那兩個 channel 會從空的開始。要改回來就 MIGRATE_OWNER_SUB=solo 重搬。`,
+    );
+  }
 }
