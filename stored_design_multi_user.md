@@ -1,6 +1,7 @@
 # 設計評估 — 多使用者隔離（2026-08-30）
 
-> 狀態：**評估，尚未實作**。起點是 [`HANDOFF-2026-08-30-auth.md`](HANDOFF-2026-08-30-auth.md) §0
+> 狀態：**期 0 與期 1 已實作**（2026-08-30 晚）。期 2、期 3 未做 —— 見 §7 的表與最後一節。
+> 起點是 [`HANDOFF-2026-08-30-auth.md`](HANDOFF-2026-08-30-auth.md) §0
 > 建議的第 2 項。auth 那輪做的是**門**，這份談的是門後面的**牆**。
 > 事實基準是程式碼（2026-08-30，`new-core/pi` @ `7de15ec`），不是既有文件。
 
@@ -139,14 +140,49 @@ auth handoff 寫的「第二個人進來會看到你的全部對話」是 (A)。
 
 ## 7. 建議分期
 
-| 期 | 內容 | 規模 |
+| 期 | 內容 | 狀態 |
 |---|---|---|
-| **0** | 掛 Zeabur volume；`ownerSub` 寫進 ledger / rooms / sessions | 半天，且**不做就補不回來** |
-| **1** | WS fan-out 過濾 + 四個 session 端點的擁有者檢查 + 伺服器改成**不信任 client 給的 key** | 1–2 天，堵掉最吵的漏 |
-| **2** | 選項 2 的 per-user workspace root 重構 | 3–5 天，主線 |
-| **3** | `user` budget scope + host shell / `PROJECTS_ROOT` 的硬閘門 | 1–2 天 |
+| **0** | `ownerSub` 寫進 ledger / rooms / sessions / **AgentEvent** | ✅ 做完 |
+| **1** | WS fan-out 過濾 + session 端點按人 + 不信任 client 給的 key | ✅ 做完 |
+| **1.5** | 選項 2 的做法用在四個對話 store 上（`.sessions` / `.memory` / `.context` / `.rooms`）+ 舊資料遷移 | ✅ 做完 |
+| **3a** | host shell / `PROJECTS_ROOT` / coding harness 的**啟動硬閘門** | ✅ 提前做完 |
+| **0'** | 掛 Zeabur volume | ⬜ Yale 的 console 操作，**最優先** |
+| **2** | 剩下的 per-user workspace root：`ctx.workspaceDir`、ledger、monitor、geo、sandbox、files-browse | ⬜ 主線 |
+| **3b** | `user` budget scope | ⬜ |
 
 期 0 與期 1 就算最後決定不做完整隔離也值得做。
+
+---
+
+## 9. 做完之後的實況（2026-08-30）
+
+**拍板結果**：第二個人是真人（馬上）；會議室按人不共用；這一輪做到期 1。
+
+**選項 2 贏了，而且比預估便宜。** 但它是分兩半的：四個「對話」store（sessions /
+memory / context / rooms）現在就搬了 —— 因為期 1 的擁有者檢查在它們身上，做成路徑
+比做成檢查更省也更安全。工具那半（`ctx.workspaceDir`、ledger、monitor、geo、sandbox、
+files-browse）留在期 2。
+
+**實作時才發現的三件事**（原文沒寫）：
+
+1. **`owner` 給預設值等於沒做。** 第一版把 store 的 `owner` 寫成
+   `owner: Owner = SOLO_OWNER`，tsc 全綠、九個呼叫點一個都沒被要求改，全部安靜地
+   記到 solo。改成必填，編譯器當場列出全部。同理 `BaseEvent.ownerSub` 也是必填 ——
+   它一上必填就抓出 20 個發射點，其中 `runRoomMessage` 整條路本來就沒有 owner。
+2. **key 的碰撞不只在檔案上。** abort registry 和 coding harness 的行程登記表都只用
+   sessionKey 當 key，而 key 現在只在 owner 內唯一 —— 兩個人都有 `cli`。前者會讓你
+   按停止停掉別人的回合，後者會 SIGKILL 掉別人正在跑的 harness。
+3. **選填欄位是編譯器看不見的洞。** `track()` 的 `ownerSub` 是選填，健康探測沒帶，
+   於是 `killSession` 永遠不匹配、逾時的探測子行程再也不會被殺 —— tsc 全綠。
+
+**舊資料歸戶是這輪最麻煩的地方，而它正好證明了期 0 的必要**：扁平檔案身上沒有寫
+擁有者，只能推論（`MIGRATE_OWNER_SUB` > `.tasks/` 裡唯一登入過的 sub > `solo`），
+而且有歧義時**拒絕搬**。這台機器上 `.tasks/` 底下是一個真的 Google sub，所以直接
+搬去 `solo` 會讓人登入後看到空的 session 列表配滿的任務列表。
+
+**還不能讓第二個人登入。** 執行隔離（期 2）沒做，所以 `src/startupGuard.ts` 會在
+白名單超過一人、而 host shell / `PROJECTS_ROOT` / `dispatch_coding_task` 還開著時
+**拒絕啟動**。要嘛關掉那三個（第二個人就只有純對話），要嘛先做完期 2。
 
 ---
 

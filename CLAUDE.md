@@ -124,12 +124,38 @@ The cost of *not* doing it this way is the reason: threading multimodal content 
 
 ## State & persistence (files-as-truth)
 
-All runtime state lives under `WORKSPACE_DIR` (default `./workspace`, gitignored):
+All runtime state lives under `WORKSPACE_DIR` (default `./workspace`, gitignored), and — for
+everything that belongs to a person — **under an owner directory inside it**:
 
-- **Sessions**: `.sessions/{sessionKey}.json` — full message history (`src/session.ts`).
-- **Memory**: `.memory/{sessionKey}.md` — markdown the agent overwrites via the `save_memory` tool; injected into the system prompt each turn (`src/memory/memory.ts`).
+- **Sessions**: `.sessions/{ownerSub}/{sessionKey}.json` — full message history (`src/session.ts`).
+- **Memory**: `.memory/{ownerSub}/{sessionKey}.md` — markdown the agent overwrites via the `save_memory` tool; injected into the system prompt each turn (`src/memory/memory.ts`).
+- Same shape for `.context/`, `.rooms/`, `.tasks/`, `.push/`.
 
-`sessionKey` is the isolation boundary: `cli` for the CLI channel, `{channelId}-{authorId}` for Discord, and a UI-generated key for the web/mobile clients (so each user-in-a-channel/DM/session is separate). Both `session.ts` and `memory.ts` sanitize the key (`[^a-zA-Z0-9_-]` → `_`) before using it as a filename.
+**Two boundaries, not one.** `Owner` (`src/owner.ts`) is *who*; `sessionKey` is *which
+conversation of theirs*. Keys are only unique within an owner — everybody has a `cli` and a
+`room:main` — so anything that compares keys across people (the abort registry, the
+coding-harness process table) has to carry the owner too, or one person's 停止 stops another's.
+
+`ownedDir(store, owner, …)` builds every one of these paths, and the isolation is the **path,
+not a check**: a handler that forgets to compare owners still cannot read someone else's file,
+because the path does not lead there. It also keeps the lossy `normalizeSessionKey`
+(`[^a-zA-Z0-9_-]` → `_`) off the security boundary — the owner is a directory, the key is just a
+filename inside it, so a client may send any key it likes. The owner segment is **validated, not
+sanitized**, because sanitizing is lossy and two subs that collapse to the same directory would
+silently share state.
+
+`Owner.sub` is `AuthUser.sub` (Google's stable id, not the email — emails get reassigned), or
+`solo` when auth is off. CLI and Discord have no signed-in user and are therefore **always**
+`solo`; a signed-in web user is a different owner with different files.
+
+`src/migrate.ts` moves a pre-existing flat workspace into this layout once, at startup.
+
+> **Multi-user status**: data isolation is done (per-owner stores, an owner-filtered WebSocket
+> fan-out, per-owner abort, `ownerSub` on every `UsageEntry` and `AgentEvent`). **Execution
+> isolation is not** — one shared `workspaceDir` for tools, one machine, one set of credentials.
+> `src/startupGuard.ts` refuses to boot with more than one `AUTH_ALLOWED_EMAILS` entry while
+> `shell` on the host backend, `PROJECTS_ROOT`, or `dispatch_coding_task` is still on. See
+> `stored_design_multi_user.md` 期 2–3.
 
 ## Extension points
 
