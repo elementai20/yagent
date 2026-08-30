@@ -3,6 +3,8 @@ import { randomUUID } from 'crypto';
 import { config } from '../config.js';
 import { bus } from '../events.js';
 import { getCodingAgent } from '../coding-agent/index.js';
+import { classifyFailure, describeUnusable } from '../coding-agent/failures.js';
+import { knownUnusable, noteUnusable } from '../coding-agent/unusable.js';
 import { budgetGate, recordUsage, describeBudget } from '../usage/index.js';
 import { isAborting } from '../abort.js';
 import type { Tool } from './types.js';
@@ -72,6 +74,13 @@ export const dispatchCodingTool: Tool = {
     };
     const { provider, keyId } = ATTRIBUTION[codingAgent.name] ?? ATTRIBUTION.opencode;
 
+    // Already known dead this turn: answer from the record instead of paying to
+    // rediscover it. Without this the model's second attempt spawns a whole harness
+    // to be told the same thing — which is exactly what happened the first time this
+    // fired for real (two dispatches, two auth failures, one improvised answer).
+    const known = knownUnusable(ctx.sessionKey, codingAgent.name);
+    if (known) return describeUnusable(codingAgent.name, known);
+
     const blocked = await budgetGate({ provider, keyId, roleId: ctx.roleId });
     if (blocked.length > 0) {
       const b = blocked[0];
@@ -127,6 +136,14 @@ export const dispatchCodingTool: Tool = {
     // doesn't read it as a code failure and try again.
     if (isAborting(ctx.sessionKey)) {
       return '[dispatch cancelled] The user stopped this session, so the coding agent was killed mid-run. Nothing further should be attempted.';
+    }
+
+    // Environment problem, not a task problem — see coding-agent/failures.ts.
+    const unusable = classifyFailure(codingAgent.name, result);
+    if (unusable) {
+      noteUnusable(ctx.sessionKey, codingAgent.name, unusable);
+      console.error(`[dispatch] harness "${codingAgent.name}" unusable (${unusable.kind}): ${unusable.remedy}`);
+      return describeUnusable(codingAgent.name, unusable);
     }
 
     const costLine = result.costUSD != null ? `\n\n[cost: $${result.costUSD.toFixed(4)}]` : '';

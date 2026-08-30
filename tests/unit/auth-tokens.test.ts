@@ -41,9 +41,19 @@ describe('auth tokens', () => {
 
     expect(await tokens.verifyAccessToken(token)).toMatchObject({ sub: 'google-123', email: 'yale@example.com' });
 
-    // Flip one character of the signature.
+    // Flip a character at the *front* of the signature, not the end.
+    //
+    // An HS256 signature is 32 bytes, which base64url encodes into 43 characters —
+    // 258 bits of alphabet for 256 bits of data. The last character therefore carries
+    // two bits that decode to nothing, so swapping it between 'A' (000000) and 'B'
+    // (000001) can leave the decoded bytes *identical* and the "forged" token verifies
+    // fine. That is what this test used to do, and it made it fail roughly one run in
+    // sixteen — whenever the signature happened to end in 'A'. Worse than flaky: on
+    // every other run it was asserting that an untampered token is rejected, which is
+    // not a property anyone wants.
     const [h, p, sig] = token.split('.');
-    const forged = `${h}.${p}.${sig.slice(0, -1)}${sig.at(-1) === 'A' ? 'B' : 'A'}`;
+    const forged = `${h}.${p}.${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`;
+    expect(forged).not.toBe(token);
     expect(await tokens.verifyAccessToken(forged)).toBeNull();
     expect(await tokens.verifyAccessToken('not-a-jwt')).toBeNull();
   });

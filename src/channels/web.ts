@@ -13,6 +13,7 @@ import { readMemory } from '../memory/memory.js';
 import { loadRoles, saveRole } from '../roles/loader.js';
 import type { RolePatch } from '../roles/loader.js';
 import { listCodingAgents } from '../coding-agent/index.js';
+import { probeAll } from '../coding-agent/health.js';
 import { listThreadsSources } from '../threads/index.js';
 import { loadBilling, readUsage, summarize, evaluateBudgets } from '../usage/index.js';
 import { readThreadsLog, countToday } from '../monitor/threadsLog.js';
@@ -31,6 +32,7 @@ import { getTaskStore, listTaskStores } from '../tasks/index.js';
 import { act, emitTaskUpdate } from '../tasks/service.js';
 import { awaitsHuman } from '../tasks/flow.js';
 import { resolveOwner } from '../tasks/owner.js';
+import { listUnusableFor } from '../coding-agent/unusable.js';
 import type { Owner, Task, TaskStatus } from '../tasks/types.js';
 import type { TaskAction } from '../tasks/flow.js';
 
@@ -238,6 +240,13 @@ async function handleApi(
 
   // Available coding harnesses (the swappable-harness registry).
   if (pathname === '/api/agents') {
+    // Probing spawns one child per harness and can cost a few cents, so it is opt-in
+    // rather than something a page load does. See coding-agent/health.ts for why a
+    // cheaper check (which claude / read the credentials file) would be worthless.
+    if (url.searchParams.get('probe') === 'true') {
+      sendJson(res, 200, { agents: listCodingAgents(), active: config.codingAgent, health: await probeAll() });
+      return true;
+    }
     sendJson(res, 200, { agents: listCodingAgents() });
     return true;
   }
@@ -622,6 +631,28 @@ function noteRejectedUpgrade(req: http.IncomingMessage): void {
 
 
 /**
+ * A turn that ended without moving the task is a failure, and has to be recorded as one.
+ *
+ * The alternative — leaving it where it was — renders as "still working on it" forever,
+ * which is the exact ambiguity the gates exist to remove, and it buries the reason. The
+ * reason is usually actionable: measured, the first real failure of this kind was a
+ * coding harness with no credentials, and the person looking at the task saw only
+ * 「正在擬架構」 while the agent's explanation sat in a session nobody would open.
+ */
+async function failIfStuck(taskId: string, stuckIn: TaskStatus, owner: Owner, what: string): Promise<void> {
+  const task = await getTaskStore().get(taskId, owner);
+  if (!task || task.status !== stuckIn) return; // it advanced; nothing to do
+
+  // When a harness reported itself unusable during that turn, its remedy is the most
+  // useful thing to put in front of a person, so it leads.
+  const unusable = listUnusableFor(`task:${taskId}`);
+  const detail = unusable.length
+    ? unusable.map(([harness, u]) => `coding harness「${harness}」不可用（${u.kind}）：${u.remedy}`).join('\n')
+    : `${what}的回合結束了，但沒有交出任何東西。按「看執行過程」可以看到它做了什麼。`;
+  await act(taskId, 'fail', { error: detail }, owner, 'web');
+}
+
+/**
  * Run an approved task.
  *
  * The turn is started and *not* awaited — a real task takes minutes and the caller is
@@ -647,6 +678,7 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
     `不要自己判定驗收通過 —— 那是人的工作。`;
   try {
     await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
+    await failIfStuck(task.id, 'running', owner, '執行');
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
   }
@@ -673,6 +705,7 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
     `送審之後停下來，不要自己往下執行。`;
   try {
     await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
+    await failIfStuck(task.id, 'draft', owner, '擬稿');
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
   }

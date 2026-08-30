@@ -59,7 +59,11 @@ const ALLOWED_FROM: Record<TaskAction, TaskStatus[]> = {
   reject: ['pending_approval'],
   submit_result: ['running'],
   accept: ['pending_review'],
-  fail: ['running'],
+  // Also from `draft`: a drafting turn that ended without submitting a spec has failed
+  // in exactly the same way an execution turn that produced nothing has. Leaving it in
+  // `draft` renders as "still working on it" forever, which is the ambiguity the four
+  // gates exist to remove — and it hides the reason, which is usually actionable.
+  fail: ['draft', 'running'],
   retry: ['failed'],
   give_feedback: ['archived'],
 };
