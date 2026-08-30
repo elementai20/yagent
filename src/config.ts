@@ -204,7 +204,17 @@ export const config = {
   claudeYolo: process.env.CLAUDE_YOLO !== 'false',
   opencodeBin: process.env.OPENCODE_BIN ?? 'opencode',
   opencodeModel: process.env.OPENCODE_MODEL ?? 'openrouter/anthropic/claude-3.5-sonnet',
-  openrouterApiKey: process.env.OPENROUTER_API_KEY ?? '',
+  // OpenRouter's key, for the harnesses that spawn a CLI of their own (`opencode`, `pi`).
+  // Falls back to `OPENAI_API_KEY` when `OPENAI_BASE_URL` already points at OpenRouter,
+  // because on this stack that *is* the OpenRouter key — and requiring it to be spelled
+  // out under a second name is exactly how a `sk-or-…` key ended up being offered to
+  // api.openai.com. Measured against pi 0.84.4: with no OpenRouter credential in the
+  // environment, `--provider openrouter` is **silently ignored** — pi falls through to
+  // its default provider (`openai`, `gpt-5.5`), picks up `OPENAI_API_KEY`, and reports
+  // `401 Incorrect API key provided: sk-or-v1…` while still exiting 0.
+  openrouterApiKey:
+    process.env.OPENROUTER_API_KEY ||
+    (/openrouter\.ai/i.test(process.env.OPENAI_BASE_URL ?? '') ? (process.env.OPENAI_API_KEY ?? '') : ''),
   // Codex CLI (the QA role's harness — separate account from engineering's Claude).
   // Defaults stay on the plain-stdout path so any CLI version works; CODEX_JSON=true opts
   // into the JSONL stream, which is the only way token counts reach the usage ledger.

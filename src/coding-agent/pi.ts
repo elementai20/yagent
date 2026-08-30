@@ -10,7 +10,7 @@ import type { CodingAgent, CodingResult, NormalizedEvent } from './types.js';
  *
  * Spawns `pi -p --mode json`. Every detail below was read off the real binary
  * (`pi 0.84.4`, driven against OpenRouter), not off its `--help` — which matters,
- * because two of them are traps that documentation would not have shown:
+ * because all three below are traps that documentation would not have shown:
  *
  * ⚠️ **The exit code is 0 even when the run failed.** An unknown model and a rejected
  *    API key both exit 0; the failure is in the stream, as an assistant message with
@@ -18,6 +18,13 @@ import type { CodingAgent, CodingResult, NormalizedEvent } from './types.js';
  *    `401: {"message":"User not found."}`). Trusting `code === 0` would report a
  *    completely failed dispatch as a success with an empty summary. Same shape as
  *    `codex.ts`'s `failure` handling, for the same reason.
+ *
+ * ⚠️ **`--provider` is advisory.** With no OpenRouter credential in the environment,
+ *    `--provider openrouter` is silently ignored: pi falls through to its default
+ *    provider and model (`openai`/`gpt-5.5`) and authenticates with whatever
+ *    `OPENAI_API_KEY` holds — on this stack a `sk-or-…` key, which api.openai.com
+ *    rejects with a 401 the run then exits 0 on. Measured, not read. Hence the
+ *    `OPENROUTER_API_KEY` fallback below.
  *
  * ⚠️ **Usage is per turn, not per run.** Each assistant `message_end` carries only that
  *    turn's counts, so a task that called three tools emits four of them. They have to
@@ -59,8 +66,17 @@ export function createPiAdapter(): CodingAgent {
       // never read as a file to attach.
       args.push('--', prompt);
 
+      // `--provider openrouter` only sticks if pi can find an OpenRouter credential; with
+      // none it falls back to `openai`/`gpt-5.5` and offers it our `sk-or-…` key. So hand
+      // the provider its own env var — the same move `opencode.ts` makes, and via env
+      // rather than a flag so the key never lands in `ps` output.
+      const env = { ...process.env };
+      if (!config.piApiKey && config.piProvider === 'openrouter' && config.openrouterApiKey) {
+        env.OPENROUTER_API_KEY = config.openrouterApiKey;
+      }
+
       return new Promise<CodingResult>((resolve) => {
-        const child = spawn(config.piBin, args, { cwd: task.cwd, env: { ...process.env } });
+        const child = spawn(config.piBin, args, { cwd: task.cwd, env });
         track(child, task.sessionKey);
         child.stdin?.end();
 
