@@ -1,8 +1,13 @@
 node_modules/
 dist/
-.env
 workspace/
 .DS_Store
+
+# 密鑰。`.env` 之外還要擋 `.env.bak-2026-08-30` 這種手動備份 —— 它們跟 .env 一樣有金鑰，
+# 而 `git add -A` 不會替你分辨。`.env.example` 是範本、不含金鑰，要進版控給下一個人抄。
+.env
+.env.*
+!.env.example
 
 # tests
 tests/api/.venv/
