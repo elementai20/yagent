@@ -31,6 +31,21 @@ class _Handler(BaseHTTPRequestHandler):
 
         self.server.requests.append(body)  # type: ignore[attr-defined]
         reply = self.server.replies.pop(0) if self.server.replies else "ok"  # type: ignore[attr-defined]
+        # A reply may be plain text, or a tool call: {"tool": name, "args": {...}}.
+        # The loop only advances through tool calls, so a suite that wants to drive a
+        # multi-step flow end to end (open a task, submit a spec, record a result)
+        # cannot do it with text alone.
+        tool_call = None
+        if isinstance(reply, dict):
+            tool_call = {
+                "id": reply.get("id", "call_fake"),
+                "type": "function",
+                "function": {
+                    "name": reply["tool"],
+                    "arguments": json.dumps(reply.get("args", {}), ensure_ascii=False),
+                },
+            }
+            reply = ""
 
         model = body.get("model", "fake-model")
         usage = {"prompt_tokens": 42, "completion_tokens": 7, "total_tokens": 49}
@@ -48,10 +63,16 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("content-type", "text/event-stream")
             self.send_header("cache-control", "no-cache")
             self.end_headers()
+            if tool_call:
+                body_delta = {"tool_calls": [{"index": 0, **tool_call}]}
+                finish = "tool_calls"
+            else:
+                body_delta = {"content": reply}
+                finish = "stop"
             frames = [
                 {**head, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]},
-                {**head, "choices": [{"index": 0, "delta": {"content": reply}, "finish_reason": None}]},
-                {**head, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                {**head, "choices": [{"index": 0, "delta": body_delta, "finish_reason": None}]},
+                {**head, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
                 # What `stream_options: {include_usage: true}` buys.
                 {**head, "choices": [], "usage": usage},
             ]
@@ -67,8 +88,12 @@ class _Handler(BaseHTTPRequestHandler):
             "choices": [
                 {
                     "index": 0,
-                    "message": {"role": "assistant", "content": reply},
-                    "finish_reason": "stop",
+                    "message": (
+                        {"role": "assistant", "content": None, "tool_calls": [tool_call]}
+                        if tool_call
+                        else {"role": "assistant", "content": reply}
+                    ),
+                    "finish_reason": "tool_calls" if tool_call else "stop",
                 }
             ],
             "usage": usage,
@@ -103,7 +128,8 @@ class FakeLlm:
     def requests(self) -> list[dict]:
         return self._server.requests  # type: ignore[attr-defined]
 
-    def enqueue(self, *replies: str) -> None:
+    def enqueue(self, *replies) -> None:
+        """Queue replies. A str is assistant text; a dict {"tool", "args"} is a tool call."""
         self._server.replies.extend(replies)  # type: ignore[attr-defined]
 
     def reset(self) -> None:

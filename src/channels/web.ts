@@ -26,6 +26,12 @@ import type { ToolRegistry } from '../tools/types.js';
 import { MAX_IMAGE_BYTES, readBody, sendJson, setCors } from './http.js';
 import { handleAuthApi } from '../auth/routes.js';
 import { assertAuthConfig, authenticate, authenticateUpgrade, describeAuthState, isAuthEnabled, isPublicApiPath } from '../auth/guard.js';
+import { getTaskStore, listTaskStores } from '../tasks/index.js';
+import { act, emitTaskUpdate } from '../tasks/service.js';
+import { awaitsHuman } from '../tasks/flow.js';
+import { resolveOwner } from '../tasks/owner.js';
+import type { Owner, Task, TaskStatus } from '../tasks/types.js';
+import type { TaskAction } from '../tasks/flow.js';
 
 /**
  * Listen on `startPort`, scanning upward on EADDRINUSE up to `maxExtra` times.
@@ -105,10 +111,16 @@ async function handleApi(
   // token. The allowlist lives in guard.ts so that a route added below this line is
   // guarded by default rather than by whoever remembers to guard it.
   if (await handleAuthApi(req, res, url)) return true;
-  if (isAuthEnabled() && !isPublicApiPath(pathname) && !(await authenticate(req))) {
+  const user = await authenticate(req);
+  if (isAuthEnabled() && !isPublicApiPath(pathname) && !user) {
     sendJson(res, 401, { error: 'unauthenticated' }, req);
     return true;
   }
+  // Whose data this request acts on. With the gate off there is no user and every
+  // request is the solo owner — the same value the agent loop uses — so the per-owner
+  // storage layout is exercised in single-user mode too, rather than being a branch
+  // that only runs the day a second person arrives.
+  const owner = resolveOwner(user);
 
   // Image → text, so a pasted screenshot can enter the loop without the whole
   // pipeline becoming multimodal. Mirrors /api/transcribe: convert at the door,
@@ -369,6 +381,133 @@ async function handleApi(
     return true;
   }
 
+  if (pathname === '/api/task-stores') {
+    sendJson(res, 200, { sources: listTaskStores(), active: config.taskStore });
+    return true;
+  }
+
+  // 內容 — a request entering the flow from outside a chat turn. This is the mobile
+  // app's "I need something" button: the person types (or dictates) what they want,
+  // and a role drafts the spec for them to approve. The agent-side `create_task` tool
+  // covers the other entry point, where the request came up mid-conversation.
+  if (pathname === '/api/tasks' && req.method === 'POST') {
+    let body: { title?: string; content?: string; tag?: string; roleId?: string; draft?: boolean };
+    try {
+      body = JSON.parse((await readBody(req)).toString() || '{}');
+    } catch {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    const content = body.content?.trim();
+    if (!content) {
+      sendJson(res, 400, { error: 'content is required' });
+      return true;
+    }
+    const task = await getTaskStore().create(
+      {
+        // A request usually arrives without a name; the first line is a better
+        // placeholder than "未命名任務" and the agent renames it when it drafts.
+        title: body.title?.trim() || content.split('\n')[0].slice(0, 40),
+        content,
+        tag: body.tag,
+        roleId: body.roleId,
+      },
+      owner,
+    );
+    emitTaskUpdate(task, { channel: 'web' });
+    if (body.draft !== false && dispatch) void startSpecDrafting(task, dispatch, owner);
+    sendJson(res, 201, { task: { ...task, gate: awaitsHuman(task) } });
+    return true;
+  }
+
+  if (pathname === '/api/tasks' && req.method === 'GET') {
+    const status = url.searchParams.get('status');
+    const tasks = await getTaskStore().list(
+      {
+        awaitingHuman: url.searchParams.get('awaitingHuman') === 'true' || undefined,
+        status: status ? (status.split(',') as TaskStatus[]) : undefined,
+        limit: Number(url.searchParams.get('limit') ?? 100),
+      },
+      owner,
+    );
+    // `gate` is derived once here so the badge count and the list ordering agree with
+    // the task:update events, instead of each re-deriving the rule.
+    sendJson(res, 200, { tasks: tasks.map((t) => ({ ...t, gate: awaitsHuman(t) })) });
+    return true;
+  }
+
+  // /api/tasks/:id  and  /api/tasks/:id/<action>
+  const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)(?:\/([a-z_]+))?$/);
+  if (taskMatch) {
+    const taskId = decodeURIComponent(taskMatch[1]);
+    const action = taskMatch[2];
+    const store = getTaskStore();
+
+    if (!action && req.method === 'GET') {
+      const task = await store.get(taskId, owner);
+      if (!task) {
+        sendJson(res, 404, { error: 'not found' });
+        return true;
+      }
+      sendJson(res, 200, {
+        task: { ...task, gate: awaitsHuman(task) },
+        results: await store.listResults(taskId, owner),
+      });
+      return true;
+    }
+
+    if (action && req.method === 'POST') {
+      let body: { reason?: string; feedback?: string; results?: { id: string; title?: string; body?: string; url?: string }[] };
+      try {
+        body = JSON.parse((await readBody(req)).toString() || '{}');
+      } catch {
+        sendJson(res, 400, { error: 'invalid JSON body' });
+        return true;
+      }
+
+      // The review gate is an *edit* gate: whatever the human changed is saved before
+      // the task is archived, so the archived deliverable is the one they approved
+      // rather than the one the agent produced.
+      if (action === 'accept' && body.results?.length) {
+        for (const edit of body.results) {
+          await store.updateResult(
+            taskId,
+            edit.id,
+            { title: edit.title, body: edit.body, url: edit.url, editedByHuman: true },
+            owner,
+          );
+        }
+      }
+
+      const flowAction = { approve: 'approve', reject: 'reject', accept: 'accept', feedback: 'give_feedback', retry: 'retry' }[
+        action
+      ] as TaskAction | undefined;
+      if (!flowAction) {
+        sendJson(res, 404, { error: `unknown task action "${action}"` });
+        return true;
+      }
+
+      const out = await act(taskId, flowAction, { reason: body.reason, feedback: body.feedback }, owner, 'web');
+      if (!out.ok || !out.task) {
+        // A guard rejection is the client's fault (a stale card, a double tap), not a
+        // server error — 409 so the UI can just refetch instead of showing a crash.
+        sendJson(res, out.error?.startsWith('unknown task') ? 404 : 409, { error: out.error });
+        return true;
+      }
+
+      // The two actions that hand work back to the agent. Everything else is bookkeeping.
+      if (flowAction === 'approve') void startTaskExecution(out.task, dispatch, owner);
+      // A rejection has to *restart the drafting*, not just record itself. Measured on
+      // the first real run: rejecting left the task sitting in `draft` with a reason
+      // nobody would ever read, because nothing dispatches a turn — so 退回 was a
+      // button that recorded an opinion and stopped the flow dead.
+      if (flowAction === 'reject' && dispatch) void startSpecDrafting(out.task, dispatch, owner);
+
+      sendJson(res, 200, { task: { ...out.task, gate: awaitsHuman(out.task) } });
+      return true;
+    }
+  }
+
   if (pathname === '/api/sessions') {
     sendJson(res, 200, { sessions: await listSessionKeys() });
     return true;
@@ -459,6 +598,64 @@ function noteRejectedUpgrade(req: http.IncomingMessage): void {
       `a client with no access token, usually a stale tab: reload it.`,
   );
   rejectedUpgrades.set(who, { at: now, suppressed: 0 });
+}
+
+
+/**
+ * Run an approved task.
+ *
+ * The turn is started and *not* awaited — a real task takes minutes and the caller is
+ * a phone waiting on an HTTP response. Progress arrives on the bus like any other
+ * turn; the outcome is read back from the task itself.
+ *
+ * The failure path matters as much as the happy one: a turn that throws would
+ * otherwise leave the task sitting in `running` forever, which renders identically to
+ * "still working" — the exact ambiguity the four gates exist to remove. So a crash is
+ * written back as the fourth gate, `failed`, with the reason attached.
+ */
+async function startTaskExecution(task: Task, dispatch: MessageHandler | null, owner: Owner): Promise<void> {
+  if (!dispatch) {
+    await act(task.id, 'fail', { error: 'channel not started yet' }, owner, 'web');
+    return;
+  }
+  const text =
+    `以下任務已經人工核准，開始執行。\n\n` +
+    `# 任務 ${task.id}：${task.title}\n\n` +
+    `## 使用者原始需求\n${task.content}\n\n` +
+    `## 已核准的任務架構\n${task.spec}\n\n` +
+    `完成後：每一份交付物用 add_task_result 記錄，全部記錄完再呼叫 submit_for_review。` +
+    `不要自己判定驗收通過 —— 那是人的工作。`;
+  try {
+    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId });
+  } catch (err) {
+    await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
+  }
+}
+
+
+/**
+ * Ask a role to turn a raw request into a spec a human can approve.
+ *
+ * Not awaited, and failures are written back as `failed` for the same reason as
+ * `startTaskExecution`: a task left in `draft` after the drafting turn died looks
+ * exactly like a task nobody has started yet.
+ */
+async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Owner): Promise<void> {
+  const redraft = task.rejectCount > 0;
+  const text =
+    (redraft
+      ? `任務 ${task.id} 的架構被退回了（第 ${task.rejectCount} 次），重擬一版。\n\n` +
+        `## 退回理由（先回答這一點，不要重複同樣的做法）\n${task.rejectReason ?? '(未提供)'}\n\n`
+      : `使用者提了一個新需求，幫他擬成可以送審的任務架構。\n\n`) +
+    `# 任務 ${task.id}：${task.title}\n\n## 使用者原始需求（原話，不要改寫）\n${task.content}\n\n` +
+    `先用 get_task 讀完整內容，擬好之後用 submit_task_spec 送審。` +
+    `spec 要寫清楚做什麼、順序、會碰到什麼、以及你做了哪些假設 —— 假設是審核最常擋下來的地方。` +
+    `送審之後停下來，不要自己往下執行。`;
+  try {
+    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId });
+  } catch (err) {
+    await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
+  }
 }
 
 export function createWebChannel(registry: ToolRegistry): Channel {

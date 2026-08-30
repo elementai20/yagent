@@ -255,6 +255,17 @@ export const config = {
   threadsSource: process.env.THREADS_SOURCE ?? 'ensembledata',
   threadsFallback: process.env.THREADS_FALLBACK !== 'false',
 
+  // Task flow backend: 'local' (files-as-truth under the workspace) | 'erp' (yerp's
+  // todo + outcome). Deliberately has **no** fallback, unlike THREADS_FALLBACK: a
+  // failed read there just costs you fresher data, whereas silently writing a task to
+  // local files when the configured ERP is unreachable splits your tasks across two
+  // stores and hides them from the UI you expected to find them in.
+  taskStore: process.env.TASK_STORE ?? 'local',
+  // How many past-task feedback notes to inject. Small on purpose: this is a recency
+  // heuristic standing in for relevance, and a long list of accumulated corrections
+  // contradicts itself and makes the assistant worse, not better. 0 disables it.
+  taskFeedbackLimit: Number(process.env.TASK_FEEDBACK_LIMIT ?? 5),
+
   // Voice transcription (separate from the chat LLM — OPENAI_BASE_URL/OpenRouter
   // does not serve /audio/transcriptions). Powers the web UI mic fallback.
   voiceApiUrl: process.env.VOICE_API_URL ?? 'https://api.openai.com/v1',

@@ -1,3 +1,5 @@
+import type { Owner } from '../tasks/types.js';
+
 export interface ToolContext {
   sessionKey: string;
   workspaceDir: string;
@@ -9,6 +11,12 @@ export interface ToolContext {
   codingAgent?: string;
   /** Threads data backend for this turn's role (threads_trend): 'ensembledata' | 'browser'. */
   threadsSource?: string;
+  /**
+   * Whose tasks this turn may touch. Carried explicitly rather than read from ambient
+   * config so the task tools cannot accidentally act on someone else's data once the
+   * gate becomes a tenancy model; today it is always the solo owner.
+   */
+  owner?: Owner;
   /** Delegation nesting depth (0 = top-level user turn). Guards delegate_to_role recursion. */
   delegationDepth?: number;
   /**

@@ -1,5 +1,7 @@
 import { EventEmitter } from 'events';
 import type { UsageEntry } from './usage/types.js';
+import type { TaskStatus } from './tasks/types.js';
+import type { TaskAction, TaskGate } from './tasks/flow.js';
 
 /**
  * Structured events emitted by the agent loop so observers (e.g. the web UI)
@@ -88,6 +90,21 @@ export type AgentEvent =
   // summary so the turn could keep going. Surfaced because it is lossy: the user
   // should be able to see that it happened, and how much went.
   | (BaseEvent & { type: 'context:compact'; removed: number; before: number; after: number })
+  // Task flow — one event for creation and every transition, rather than a family of
+  // task:approved / task:rejected / … . The consumers (badge, list, notification) all
+  // want the same two derived things, so they are carried here: the new `status` and
+  // the open `gate`. `gate` is what the badge counts and what a push notification
+  // quotes; deriving it in each consumer would be three copies of one rule.
+  | (BaseEvent & {
+      type: 'task:update';
+      taskId: string;
+      title: string;
+      status: TaskStatus;
+      /** Null when nothing is waiting on a person. */
+      gate: TaskGate | null;
+      /** Absent on creation. */
+      action?: TaskAction;
+    })
   // Cost/budget metering — so the dashboard updates spend live and warns on caps.
   | (BaseEvent & { type: 'cost:update'; entry: UsageEntry })
   | (BaseEvent & {

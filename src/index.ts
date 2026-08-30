@@ -12,6 +12,7 @@ import { searchKnowledgeTool, readDocTool } from './tools/knowledge.js';
 import { dispatchCodingTool } from './tools/dispatchCoding.js';
 import { createDelegateRoleTool } from './tools/delegateRole.js';
 import { threadsTrendTool } from './tools/threadsTrend.js';
+import { taskTools } from './tools/tasks.js';
 import { threadsHotTool } from './tools/threadsHot.js';
 import { quoteCatalogTool } from './tools/quoteCatalog.js';
 import { createQuoteTool } from './tools/createQuote.js';
@@ -56,6 +57,9 @@ async function main() {
   registry.register(readDocTool);
   registry.register(dispatchCodingTool);
   registry.register(createDelegateRoleTool(registry));
+  // The task flow is always available: unlike the ERP tool groups, its default
+  // backend (`local`) needs no credential and no external service.
+  for (const t of taskTools) registry.register(t);
   if (config.allowShell) registry.register(shellTool);
   if (config.allowBrowser) registry.register(browseTool);
   // Register the Threads tools if any source is available: the metered API (token) or the free browser scrape.

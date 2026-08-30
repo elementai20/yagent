@@ -9,6 +9,10 @@ import type { Role } from './roles/types.js';
 import { budgetGate, describeBudget } from './usage/index.js';
 import { llmProvider, meterLlm } from './usage/meter.js';
 import { config } from './config.js';
+import { SOLO_OWNER } from './tasks/owner.js';
+import { feedbackSection } from './tasks/feedback.js';
+import { getTaskStore } from './tasks/index.js';
+import type { Owner } from './tasks/types.js';
 import { isAborting, clearAbort } from './abort.js';
 import { bus } from './events.js';
 import { triageTask, defaultTriage } from './triage.js';
@@ -72,12 +76,29 @@ const READONLY_TOOLS = new Set([
   // Other repos are readable but never writable through a tool — safe in advise mode.
   'list_project_files',
   'read_project_file',
+  // tasks: reading what is in flight is advisory. The writers (create_task,
+  // submit_task_spec, add_task_result, submit_for_review) are not here — in advise
+  // mode you can report on a task but not open one or push it through a gate.
+  'list_tasks',
+  'get_task',
 ]);
 
 type Message = OpenAI.Chat.ChatCompletionMessageParam;
 
-async function buildSystemPrompt(sessionKey: string, role: Role, mode: 'act' | 'advise'): Promise<string> {
+async function buildSystemPrompt(
+  sessionKey: string,
+  role: Role,
+  mode: 'act' | 'advise',
+  owner: Owner,
+): Promise<string> {
   const memory = await getMemoryContext(sessionKey);
+
+  // Past-task feedback, scoped to this role and — when this turn is executing a task
+  // (`task:<id>`) — to that task's kind. Narrowing by kind is what keeps a note about
+  // report style out of a coding run.
+  const taskId = /^task:(.+)$/.exec(sessionKey)?.[1];
+  const currentTask = taskId ? await getTaskStore().get(taskId, owner).catch(() => null) : null;
+  const feedback = await feedbackSection(owner, { roleId: role.id, tag: currentTask?.tag });
 
   // The model has no clock. Without this it dates things from its training data — which for a
   // role that writes due dates into an ERP means every date it sets is quietly wrong.
@@ -144,7 +165,7 @@ date into a system, compute it from here.
 
 ## Your Memory
 ${memory}
-
+${feedback}
 ## Available Skills
 ${skillList}
 
@@ -193,6 +214,12 @@ export interface RunTurnOptions {
   shellTimeoutMs?: number;
   /** false = skip intake triage for this turn (the caller has already scoped it). */
   triage?: boolean;
+  /**
+   * Whose data this turn acts on. Threaded to `ToolContext` so the task tools write
+   * under the right owner. Defaults to the solo owner, which is what every turn is
+   * until the gate becomes a tenancy model.
+   */
+  owner?: Owner;
 }
 
 /**
@@ -214,7 +241,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     // role's default; default is 'act'.
     const mode: 'act' | 'advise' = actionMode ?? role.actionMode ?? 'act';
     const history = (await loadSession(sessionKey)) as Message[];
-    const systemPrompt = await buildSystemPrompt(sessionKey, role, mode);
+    const systemPrompt = await buildSystemPrompt(sessionKey, role, mode, opts.owner ?? SOLO_OWNER);
 
     const messages: Message[] = [
       { role: 'system', content: systemPrompt },
@@ -284,6 +311,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
       roleId: role.id,
       codingAgent: role.codingAgent,
       threadsSource: role.threadsSource,
+      owner: opts.owner ?? SOLO_OWNER,
       delegationDepth: depth,
       shellTimeoutMs,
     };
