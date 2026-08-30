@@ -46,6 +46,8 @@ auth handoff 寫的「第二個人進來會看到你的全部對話」是 (A)。
 
 ## 3. 實際漏在哪（逐條有程式碼依據）
 
+> **2026-08-30 更新**：1–6、10（rooms）已堵。7、8、9、10（geo/monitor）、11 還開著。
+
 | # | 漏點 | 位置 | 嚴重度 |
 |---|---|---|---|
 | 1 | **WS 無條件廣播給所有 client** | `src/channels/web.ts:502` `bus.onEvent` 迴圈整個 `clients` Set | 最高 — 不用猜 key，別人的 `llm:delta` 逐字流進你瀏覽器 |
@@ -154,6 +156,19 @@ auth handoff 寫的「第二個人進來會看到你的全部對話」是 (A)。
 
 ---
 
+## 8. 與前端重構的關係
+
+這份設計不依賴前端形態。~~期 1 的「伺服器不信任 client 給的 sessionKey」會動到前端~~
+—— **結果前端一行都沒動**：改用每人一個目錄之後，client 給的 key 只是某個 owner
+目錄「裡面」的檔名，它想送什麼 key 都行，最壞也只是命名到自己的一個檔案。
+不信任變成了結構上的事實，而不是一條要去寫的檢查。
+
+行動裝置 webview 那條線另有一個直接衝突：refresh token 是 **HttpOnly cookie，
+`Path=/api/auth`**，而 webview 的 cookie 行為與 Google 對 embedded webview 的
+OAuth 封鎖會讓這條路走不通 —— 那是 auth 的問題，不是 CSR/SSR 的問題。
+
+---
+
 ## 9. 做完之後的實況（2026-08-30）
 
 **拍板結果**：第二個人是真人（馬上）；會議室按人不共用；這一輪做到期 1。
@@ -183,14 +198,3 @@ files-browse）留在期 2。
 **還不能讓第二個人登入。** 執行隔離（期 2）沒做，所以 `src/startupGuard.ts` 會在
 白名單超過一人、而 host shell / `PROJECTS_ROOT` / `dispatch_coding_task` 還開著時
 **拒絕啟動**。要嘛關掉那三個（第二個人就只有純對話），要嘛先做完期 2。
-
----
-
-## 8. 與前端重構的關係
-
-這份設計不依賴前端形態。但**期 1 的「伺服器不信任 client 給的 sessionKey」會動到前端**
-（`lib/store.ts:526` 目前自己產 key），所以如果前端要重構，這兩件事排在一起做比較省。
-
-行動裝置 webview 那條線另有一個直接衝突：refresh token 是 **HttpOnly cookie，
-`Path=/api/auth`**，而 webview 的 cookie 行為與 Google 對 embedded webview 的
-OAuth 封鎖會讓這條路走不通 —— 那是 auth 的問題，不是 CSR/SSR 的問題。
