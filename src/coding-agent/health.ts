@@ -24,6 +24,7 @@ import { config } from '../config.js';
 import { getCodingAgent, listCodingAgents } from './index.js';
 import { classifyFailure, type HarnessUnusable } from './failures.js';
 import { killSession } from './runtime.js';
+import { SOLO_OWNER } from '../owner.js';
 
 export interface HarnessHealth {
   name: string;
@@ -80,6 +81,10 @@ export async function probeHarness(name: string): Promise<HarnessHealth> {
         prompt: 'Reply with exactly: OK. Do not use any tools and do not read or write files.',
         cwd,
         sessionKey,
+        // Must match the owner `killSession` is called with below. Leaving it undefined
+        // compiles fine and then quietly never matches, so a timed-out probe's child
+        // would outlive the request — the exact failure the kill exists to prevent.
+        ownerSub: SOLO_OWNER.sub,
       },
       () => {},
     );
@@ -87,7 +92,8 @@ export async function probeHarness(name: string): Promise<HarnessHealth> {
     const result = await Promise.race([run, timeout]);
 
     if (result === 'timeout') {
-      killSession(sessionKey); // otherwise the child outlives the request that started it
+      // The probe is the server's own run, not anyone's turn — solo owner both places.
+      killSession(sessionKey, SOLO_OWNER); // otherwise the child outlives the request that started it
       return { name, ok: false, kind: 'timeout', detail: `no answer in ${PROBE_TIMEOUT_MS / 1000}s`, remedy: `${name} 沒有在時間內回應 —— 手動跑一次看看它卡在哪`, ms: Date.now() - started };
     }
 

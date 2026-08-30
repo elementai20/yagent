@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { freshEnv } from '../helpers/stack.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * The abort registry's one non-obvious rule: clearing cascades DOWN, never UP.
@@ -17,33 +18,33 @@ describe('abort registry', () => {
 
   it('marks sub-sessions as aborted along with their parent', async () => {
     const { requestAbort, isAborting, clearAbort } = await load();
-    requestAbort('room:main');
-    expect(isAborting('room:main')).toBe(true);
-    expect(isAborting('room:main::pm')).toBe(true);
-    expect(isAborting('room:other')).toBe(false);
-    clearAbort('room:main');
+    requestAbort('room:main', SOLO_OWNER);
+    expect(isAborting('room:main', SOLO_OWNER)).toBe(true);
+    expect(isAborting('room:main::pm', SOLO_OWNER)).toBe(true);
+    expect(isAborting('room:other', SOLO_OWNER)).toBe(false);
+    clearAbort('room:main', SOLO_OWNER);
   });
 
   it('lets a sub-session clear itself without disarming its parent', async () => {
     const { requestAbort, isAborting, clearAbort, listAborting } = await load();
-    requestAbort('room:main');
+    requestAbort('room:main', SOLO_OWNER);
 
     // The member's own turn observed the abort and cleared its key on the way out.
-    clearAbort('room:main::pm');
+    clearAbort('room:main::pm', SOLO_OWNER);
 
     // The room is still stopped — this is what ends the discussion instead of just
     // skipping one speaker.
-    expect(isAborting('room:main')).toBe(true);
-    clearAbort('room:main');
-    expect(listAborting()).toHaveLength(0);
+    expect(isAborting('room:main', SOLO_OWNER)).toBe(true);
+    clearAbort('room:main', SOLO_OWNER);
+    expect(listAborting(SOLO_OWNER)).toHaveLength(0);
   });
 
   it('clears descendants when the aborted session itself stops', async () => {
     const { requestAbort, isAborting, clearAbort } = await load();
-    requestAbort('web-1');
-    requestAbort('web-1::engineer');
-    clearAbort('web-1');
-    expect(isAborting('web-1')).toBe(false);
-    expect(isAborting('web-1::engineer')).toBe(false);
+    requestAbort('web-1', SOLO_OWNER);
+    requestAbort('web-1::engineer', SOLO_OWNER);
+    clearAbort('web-1', SOLO_OWNER);
+    expect(isAborting('web-1', SOLO_OWNER)).toBe(false);
+    expect(isAborting('web-1::engineer', SOLO_OWNER)).toBe(false);
   });
 });

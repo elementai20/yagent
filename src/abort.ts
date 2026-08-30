@@ -1,5 +1,6 @@
 import { killSession } from './coding-agent/runtime.js';
 import { normalizeSessionKey } from './session.js';
+import type { Owner } from './owner.js';
 /**
  * Cooperative cancellation for a running turn.
  *
@@ -13,7 +14,24 @@ import { normalizeSessionKey } from './session.js';
  * turn ends while a harness keeps burning budget underneath it.
  */
 
-const aborting = new Set<string>();
+/**
+ * One set per owner, not one global set keyed by session key.
+ *
+ * Session keys are only unique *within* an owner now — the storage layout made them
+ * filenames inside `<store>/<ownerSub>/`, so two people both have a `cli` and both have
+ * a `room:main`. A single shared set would mean pressing 停止 stops the other person's
+ * turn of the same name, and `listAborting()` would report their keys back to you.
+ *
+ * The prefix matching below is delicate (see `clearAbort`) and is left exactly as it
+ * was; scoping the container rather than mangling the keys is what keeps it that way.
+ */
+const abortingByOwner = new Map<string, Set<string>>();
+
+function setFor(owner: Owner): Set<string> {
+  let set = abortingByOwner.get(owner.sub);
+  if (!set) abortingByOwner.set(owner.sub, (set = new Set<string>()));
+  return set;
+}
 
 /**
  * Mark a session (and its sub-sessions) for cancellation, and kill any coding-harness
@@ -23,9 +41,9 @@ const aborting = new Set<string>();
  * keep going for minutes and keep spending. Killing the child makes the harness call return
  * immediately, so the loop reaches its next check within seconds instead of at timeout.
  */
-export function requestAbort(sessionKey: string): { killedProcesses: number } {
-  aborting.add(sessionKey);
-  const killedProcesses = killSession(sessionKey);
+export function requestAbort(sessionKey: string, owner: Owner): { killedProcesses: number } {
+  setFor(owner).add(sessionKey);
+  const killedProcesses = killSession(sessionKey, owner);
   if (killedProcesses > 0) {
     console.log(`[abort] session=${sessionKey} killed ${killedProcesses} harness process(es)`);
   }
@@ -39,9 +57,9 @@ export function requestAbort(sessionKey: string): { killedProcesses: number } {
  * disk, where `parent::role` is stored as `parent__role`. A raw `===` would make "stop" a
  * no-op on exactly the delegate sub-sessions most worth stopping.
  */
-export function isAborting(sessionKey: string): boolean {
+export function isAborting(sessionKey: string, owner: Owner): boolean {
   const me = normalizeSessionKey(sessionKey);
-  for (const key of aborting) {
+  for (const key of setFor(owner)) {
     const other = normalizeSessionKey(key);
     if (me === other || me.startsWith(`${other}__`)) return true;
   }
@@ -60,15 +78,16 @@ export function isAborting(sessionKey: string): boolean {
  * the ancestor's flag set lets the abort keep travelling up: each level observes it, stops,
  * and clears its own, until the level the user actually aborted clears the original.
  */
-export function clearAbort(sessionKey: string): void {
+export function clearAbort(sessionKey: string, owner: Owner): void {
   const me = normalizeSessionKey(sessionKey);
-  for (const key of [...aborting]) {
+  const set = setFor(owner);
+  for (const key of [...set]) {
     const other = normalizeSessionKey(key);
-    if (other === me || other.startsWith(`${me}__`)) aborting.delete(key);
+    if (other === me || other.startsWith(`${me}__`)) set.delete(key);
   }
 }
 
-/** Sessions currently marked for cancellation (for diagnostics / the UI). */
-export function listAborting(): string[] {
-  return [...aborting];
+/** This owner's sessions currently marked for cancellation (diagnostics / the UI). */
+export function listAborting(owner: Owner): string[] {
+  return [...setFor(owner)];
 }

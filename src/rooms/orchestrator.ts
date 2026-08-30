@@ -197,7 +197,7 @@ export async function runRoomMessage(
     const maxRounds = Math.max(1, config.roomMaxRounds);
 
     for (let round = 1; round <= maxRounds; round++) {
-      if (isAborting(roomKey)) {
+      if (isAborting(roomKey, owner)) {
         stopped = true;
         break;
       }
@@ -232,7 +232,7 @@ export async function runRoomMessage(
           // Checked per speaker, not per round: a round of three is minutes of work, and
           // "stop" has to land inside it. The speaker's own turn stops itself — this is
           // what stops the *next* one from starting.
-          if (isAborting(roomKey)) {
+          if (isAborting(roomKey, owner)) {
             stopped = true;
             break;
           }
@@ -276,7 +276,7 @@ export async function runRoomMessage(
     if (stopped) {
       // The room owns this flag now: the speakers only ever cleared their own sub-session
       // keys (see clearAbort), which is what let this loop see the abort in the first place.
-      clearAbort(roomKey);
+      clearAbort(roomKey, owner);
       await say('system', '（已由使用者中止討論）');
     } else if (hitCap) {
       await say('system', `（已達單則訊息 ${maxRounds} 輪的上限，討論先停在這裡 — 想讓他們繼續就再說一句話。）`);

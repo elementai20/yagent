@@ -174,8 +174,8 @@ async function handleApi(
   if (abortMatch && req.method === 'POST') {
     const key = decodeURIComponent(abortMatch[1]);
     console.log(`[web] abort requested for session=${key}`);
-    const { killedProcesses } = requestAbort(key);
-    sendJson(res, 200, { ok: true, sessionKey: key, killedProcesses, aborting: listAborting() });
+    const { killedProcesses } = requestAbort(key, owner);
+    sendJson(res, 200, { ok: true, sessionKey: key, killedProcesses, aborting: listAborting(owner) });
     return true;
   }
 
@@ -925,7 +925,10 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
 
 export function createWebChannel(registry: ToolRegistry): Channel {
   let messageHandler: MessageHandler;
-  const clients = new Set<WebSocket>();
+  // Owner per socket, not a bare Set: the fan-out below has to decide who each event
+  // is for, and the only moment a socket's identity is ever established is its
+  // handshake. Holding it here is what turns the broadcast into a delivery.
+  const clients = new Map<WebSocket, Owner>();
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
@@ -967,19 +970,33 @@ export function createWebChannel(registry: ToolRegistry): Channel {
     if (err.code !== 'EADDRINUSE') console.error('[web] websocket server error:', err);
   });
 
-  // Fan every agent event out to all connected browsers.
+  /**
+   * Fan every agent event out to that owner's browsers — and to nobody else's.
+   *
+   * This loop used to send every event to every socket. Not a subtle leak: with two
+   * people signed in, the second one's `llm:delta` streamed into your tab token by
+   * token, and no key had to be guessed for it to happen. It stayed that way for a
+   * plain reason — there was nothing on an event to filter *by*, which is why
+   * `BaseEvent.ownerSub` had to be added first and made required.
+   *
+   * Compared by `sub` rather than by object identity: the socket's `Owner` is built
+   * once at the handshake and the event's is built per turn, so they are never the
+   * same object.
+   */
   bus.onEvent((event) => {
     const data = JSON.stringify(event);
-    for (const ws of clients) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(data);
+    for (const [ws, owner] of clients) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      if (event.ownerSub !== owner.sub) continue;
+      ws.send(data);
     }
   });
 
   wss.on('connection', (ws, req: http.IncomingMessage & { authUser?: AuthUser }) => {
-    clients.add(ws);
     // Resolved once per socket rather than per frame: the token was verified at the
     // handshake and cannot change without a reconnect.
     const socketOwner = resolveOwner(req.authUser);
+    clients.set(ws, socketOwner);
     ws.on('close', () => clients.delete(ws));
     ws.on('message', (raw) => {
       try {
@@ -1000,7 +1017,7 @@ export function createWebChannel(registry: ToolRegistry): Channel {
           // Cancellation is cooperative — the running loop stops at its next safe point,
           // so this returns immediately and the turn ends a moment later with an
           // "aborted" reply. Covers that session's delegates too.
-          requestAbort(msg.sessionKey);
+          requestAbort(msg.sessionKey, socketOwner);
           console.log(`[web] abort requested for session=${msg.sessionKey}`);
         }
       } catch {

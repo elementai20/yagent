@@ -392,7 +392,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           // Check before spending anything on this iteration. A turn that was already
           // several tool calls deep still has its transcript saved below, so the user can
           // see how far it got.
-          if (isAborting(sessionKey)) {
+          if (isAborting(sessionKey, owner)) {
             aborted = true;
             break;
           }
@@ -566,7 +566,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           // tool_call has no matching tool message, which would poison every later turn on
           // this session — so the batch always completes, then we break.
           calls.forEach(({ tc }, i) => messages.push({ role: 'tool', tool_call_id: tc.id, content: results[i] }));
-          if (isAborting(sessionKey)) aborted = true;
+          if (isAborting(sessionKey, owner)) aborted = true;
 
           if (aborted) break;
           iteration++;
@@ -587,7 +587,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
         }
 
         if (aborted) {
-          clearAbort(sessionKey);
+          clearAbort(sessionKey, owner);
           finalText = `[agent: 已於第 ${iteration + 1} 圈由使用者中止。目前為止的過程已保留在對話紀錄裡。]`;
           console.log(`[loop] session=${sessionKey} aborted by user at iteration ${iteration + 1}`);
         } else if (emptyReply) {

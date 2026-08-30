@@ -154,7 +154,7 @@ describe('room channels', () => {
 
     // Hit stop the moment the first member finishes speaking.
     const off = bus.onEvent((e) => {
-      if (e.type === 'room:message' && e.speaker === 'pm') abort.requestAbort(`room:${room.id}`);
+      if (e.type === 'room:message' && e.speaker === 'pm') abort.requestAbort(`room:${room.id}`, SOLO_OWNER);
     });
 
     fakeLlm().enqueue(picks('pm', 'cfo'), { text: 'PM 的看法。' });
@@ -166,7 +166,7 @@ describe('room channels', () => {
     expect(after!.transcript.map((m) => m.speaker)).toEqual(['user', 'pm', 'system']);
     expect(after!.transcript.at(-1)!.text).toContain('中止');
     // And the flag is cleared, so the user's *next* message isn't killed by it.
-    expect(abort.listAborting()).toHaveLength(0);
+    expect(abort.listAborting(SOLO_OWNER)).toHaveLength(0);
     cap.stop();
   });
 });

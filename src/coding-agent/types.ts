@@ -19,6 +19,11 @@ export interface CodingTask {
    * child running. See `runtime.killSession`.
    */
   sessionKey?: string;
+  /**
+   * Whose dispatch this is. Paired with `sessionKey` when killing: keys collide across
+   * owners (everyone has a `cli`), so the pair is what identifies one person's run.
+   */
+  ownerSub?: string;
 }
 
 export type NormalizedEventKind = 'text' | 'tool' | 'status' | 'error';

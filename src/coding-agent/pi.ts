@@ -77,7 +77,7 @@ export function createPiAdapter(): CodingAgent {
 
       return new Promise<CodingResult>((resolve) => {
         const child = spawn(config.piBin, args, { cwd: task.cwd, env });
-        track(child, task.sessionKey);
+        track(child, task.sessionKey, task.ownerSub);
         child.stdin?.end();
 
         let buf = '';

@@ -67,6 +67,20 @@ def backend_auth(fake_llm):
 
 
 @pytest.fixture(scope="session")
+def backend_two_users(fake_llm):
+    """The gate on with **two** people on the allowlist.
+
+    Every other auth fixture has a list of one, which is exactly the configuration in
+    which every isolation bug is invisible: one owner means one directory, one abort
+    set, and a fan-out that cannot send anyone the wrong thing because there is nobody
+    else to send it to.
+    """
+    yield from _boot_backend(
+        fake_llm, {**AUTH_ENV, "AUTH_ALLOWED_EMAILS": "yale@example.com,second@example.com"}
+    )
+
+
+@pytest.fixture(scope="session")
 def backend_auth_split(fake_llm):
     """The gate on *and* a separately-deployed frontend (WEB_ORIGIN set).
 

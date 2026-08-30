@@ -33,7 +33,7 @@ export function createCodexAdapter(): CodingAgent {
 
       return new Promise<CodingResult>((resolve) => {
         const child = spawn(config.codexBin, args, { cwd: task.cwd, env: { ...process.env } });
-        track(child, task.sessionKey);
+        track(child, task.sessionKey, task.ownerSub);
         child.stdin?.end();
 
         let out = '';

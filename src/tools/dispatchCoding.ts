@@ -101,7 +101,9 @@ export const dispatchCodingTool: Tool = {
       ...base,
     });
 
-    const result = await codingAgent.run({ prompt: task, context, cwd: resolvedCwd, sessionKey: ctx.sessionKey }, (e) =>
+    const result = await codingAgent.run(
+      { prompt: task, context, cwd: resolvedCwd, sessionKey: ctx.sessionKey, ownerSub: base.ownerSub },
+      (e) =>
       bus.emitEvent({ type: 'dispatch:event', taskId, kind: e.kind, text: e.text, ts: Date.now(), ...base }),
     );
 
@@ -136,7 +138,7 @@ export const dispatchCodingTool: Tool = {
 
     // A killed harness looks like a crash from here; say what actually happened so the loop
     // doesn't read it as a code failure and try again.
-    if (isAborting(ctx.sessionKey)) {
+    if (isAborting(ctx.sessionKey, ctx.owner ?? SOLO_OWNER)) {
       return '[dispatch cancelled] The user stopped this session, so the coding agent was killed mid-run. Nothing further should be attempted.';
     }
 

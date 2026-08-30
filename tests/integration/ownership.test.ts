@@ -94,3 +94,61 @@ describe('ownership attribution', () => {
     expect(bySub).toEqual(['user-a', 'user-b']);
   });
 });
+
+describe('isolation between two owners', () => {
+  beforeEach(async () => {
+    fakeLlm().reset();
+    await clearWorkspace();
+  });
+  afterEach(async () => {
+    await clearWorkspace();
+  });
+
+  it('keeps one owner out of another owner’s history under the same session key', async () => {
+    // Both people have a session called `cli` — the keys collide by design, because a
+    // key is only a filename inside an owner's directory now. If that were not true the
+    // second write would overwrite the first.
+    const { runTurn, ToolRegistry, loadSession } = await loadStack();
+    const registry = new ToolRegistry();
+    fakeLlm().enqueue({ text: 'answer for A' });
+    fakeLlm().enqueue({ text: 'answer for B' });
+
+    await runTurn(registry, { sessionKey: 'cli', text: 'A asks', channelName: 'web', owner: { sub: 'user-a' } });
+    await runTurn(registry, { sessionKey: 'cli', text: 'B asks', channelName: 'web', owner: { sub: 'user-b' } });
+
+    const a = JSON.stringify(await loadSession('cli', { sub: 'user-a' }));
+    const b = JSON.stringify(await loadSession('cli', { sub: 'user-b' }));
+    expect(a).toContain('A asks');
+    expect(a).not.toContain('B asks');
+    expect(b).toContain('B asks');
+    expect(b).not.toContain('A asks');
+  });
+
+  it('does not let one owner’s abort stop the other’s identically-named session', async () => {
+    // The registry used to be one global Set keyed by session key, so pressing 停止 on
+    // your `cli` marked everyone's `cli`.
+    const { abort } = await loadStack();
+    abort.requestAbort('cli', { sub: 'user-a' });
+
+    expect(abort.isAborting('cli', { sub: 'user-a' })).toBe(true);
+    expect(abort.isAborting('cli', { sub: 'user-b' })).toBe(false);
+    // …and the diagnostics endpoint must not report the other person's keys back.
+    expect(abort.listAborting({ sub: 'user-b' })).toEqual([]);
+  });
+
+  it('gives each owner their own rooms, including one that slugs to the same id', async () => {
+    // 「會議室」 slugs to nothing, so both fall back to the id `room`. Flat, that was one
+    // file and one shared transcript.
+    const { rooms } = await loadStack();
+    const a = await rooms.createRoom('會議室', { sub: 'user-a' });
+    const b = await rooms.createRoom('會議室', { sub: 'user-b' });
+    expect(a.id).toBe(b.id);
+
+    expect((await rooms.listRooms({ sub: 'user-a' })).length).toBe(1);
+    expect(await rooms.loadRoom(a.id, { sub: 'user-b' })).not.toBeNull();
+    // Deleting A's room leaves B's alone despite the shared id.
+    await rooms.deleteRoom(a.id, { sub: 'user-a' });
+    expect(await rooms.loadRoom(a.id, { sub: 'user-a' })).toBeNull();
+    expect(await rooms.loadRoom(b.id, { sub: 'user-b' })).not.toBeNull();
+  });
+});
