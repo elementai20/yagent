@@ -13,7 +13,7 @@
 | 分支 | `refactor/vite_multiUser_stateFlow_pwa`（backend 與 web **同名**分支） |
 | main | 兩邊都已 fast-forward 到這條線的起點，**沒有 push**（remote 是公開 repo） |
 | 狀態 | 任務流程做完並用真模型驗過；Vite 遷移做完；PWA/推播程式面做完 |
-| 檢查 | vitest **146** ＋ tsc ＋ pytest **44** 全綠；兩邊 `build` 綠 |
+| 檢查 | vitest **150** ＋ tsc ＋ pytest **44** 全綠；兩邊 `build` 綠（8/30 收工清理後重跑過）|
 | 實跑 | 真 OpenRouter 走完整條流程兩次，四份交付物，$0.06/趟 |
 | 設計文件 | [`stored_design_multi_user.md`](stored_design_multi_user.md)、[`stored_plan_assistant_poc.md`](stored_plan_assistant_poc.md) |
 
@@ -27,15 +27,15 @@
   `x-forwarded-proto`），localhost 推出來的值與原本那行完全相同，而經過 tunnel 時
   會正確推出 tunnel 的網址。**釘死它會讓手機永遠被導回 localhost。**
 - **`.env` 有 VAPID 金鑰**（這輪產生的，gitignored）。
-- `../yagent-web` 有另一個 session 未提交的改動（`ChatInput.tsx`、`useImagePaste.ts`）；
-  backend 有另一個 session 未提交的 `CLAUDE.md` / `knowledge/engineering/project-workspaces.md`
-  （把 `eai-erp` 搬到 `../yerp` 的那件事）。**都不是這條線的，不要順手 commit。**
+- 那些「別的 session 留下的未提交改動」**已經各自成 commit 收掉了**（web 的 📎 貼圖按鈕、
+  四個 repo 的 `eai-erp` → `yerp` 路徑同步）。四個 repo 現在都是乾淨的工作目錄，
+  唯一剩的是 `yerp-web/run_yale.sh`（Yale 自己的一行 dev script，沒動它）。
 
 ### 接手可以做的事（Yale 說任務系統先到這邊，之後再迭代）
 
 1. **掛 volume**（他的操作）—— 不做的話下面全部會在 redeploy 時消失。
 2. **手機上真的驗一次推播** —— 程式面做完了，但送達真實裝置沒驗過（§6）。
-3. `pi.ts` 把 OpenRouter 的 key 打到 OpenAI 端點（§6），真 bug，但沒有角色綁 pi。
+3. ~~`pi.ts` 把 OpenRouter 的 key 打到 OpenAI 端點~~ —— 已修，見 §6。
 4. 之後的迭代清單見 §7。
 
 ---
@@ -191,6 +191,8 @@ prompt 規則管不住它。所以結構上要接住：有成果就開審核關�
 ### 5.7 `.env.bak-*` 這種備份沒有被 gitignore
 
 裡面有金鑰，`git add -A` 遲早會掃到。這輪產生過一個，已刪。
+**已修**（`50a71f3`）：`.gitignore` 從只擋 `.env` 這一個檔名改成 `.env.*` 加
+`!.env.example` 的例外，兩種檔名都實測擋掉了。
 
 ---
 
@@ -202,8 +204,13 @@ prompt 規則管不住它。所以結構上要接住：有成果就開審核關�
   **要在真手機上做**：Settings →「開啟通知」→「送一則測試」。
 - **iOS 完全沒碰。** Android 優先是拍板過的。iOS Web Push 要 16.4+ 且必須「加入主畫面」。
 - **紅點（badge）沒驗過** —— 它只在 app 已安裝且收到推播時才會更新。
-- **`pi.ts` 把 `sk-or-` 的 OpenRouter key 打到 OpenAI 端點**（401）——
-  `OPENAI_BASE_URL` 沒傳給 pi CLI。真 bug，沒有角色綁 pi。
+- ~~**`pi.ts` 把 `sk-or-` 的 OpenRouter key 打到 OpenAI 端點**~~ —— **2026-08-30 已修並實測**
+  （`81fb08b`）。診斷比原本記的更難看一點：不只是「base URL 沒傳過去」，而是
+  **`--provider openrouter` 在找不到 OpenRouter 憑證時會被無聲忽略** —— pi 退回預設的
+  `openai` / `gpt-5.5`，撿走 `OPENAI_API_KEY`，然後 exit 0。修法是在
+  `OPENROUTER_API_KEY` 沒設、而 `OPENAI_BASE_URL` 已經指著 openrouter.ai 時回退
+  （反方向不回退，否則會把真的 OpenAI key 送給第三方）。真 binary 跑過一趟派工：
+  summary、121/28 tokens、$0.00015 都進得了帳本。
 - **`opencode` 沒裝**（沒有角色綁它）。**`codex` 只被健康探測跑過**，沒有真的派過工。
 - **`erp.ts` 這個 TaskStore 後端不存在**（刻意，見 §2）。
 - **多使用者只做了形狀**，沒有實作。WS 仍然廣播給所有連線
@@ -221,7 +228,6 @@ prompt 規則管不住它。所以結構上要接住：有成果就開審核關�
 | SQLite（`TaskStore` 第二個後端） | 監控需要全掃答不出來的聚合查詢，或出現第二個寫同一筆的地方 |
 | 多使用者實作 | `stored_design_multi_user.md` 期 1–3，第二個人要進來時 |
 | `erp.ts` 後端 | 真的要用 yerp 當唯一清單時（需要 yerp 補兩個狀態＋feedback 欄位） |
-| `pi.ts` base URL | 小 bug |
 | LINE channel / iOS / Capacitor | 都還沒到 |
 
 ---
@@ -233,6 +239,11 @@ prompt 規則管不住它。所以結構上要接住：有成果就開審核關�
 → `e23fc22` backlog/manual → `53c2057` 推播 → `4e948a6` CORS 清單
 → `d1b0de5` 反問不是失敗 → `204722d` 階段紀錄 → `282bbfc` 重播/打錯系統/退回理由
 → `f88f09d` 實跑抓到的三件事 → `0eee049` 有成果卻說沒交出東西
+
+**收工清理（8/30 晚，4 個 repo）**：`81fb08b` pi 的 key 打錯端點（＋迴歸測試）
+→ `4dd4292` 舊路徑（含 `project-workspaces.md` 那列會讓 coding agent 改到錯 repo 的）
+→ `50a71f3` `.env.*` gitignore ＋ 刪掉 pi swap 之前就停住的 pnpm-lock
+→ web `05501ce` 📎 貼圖按鈕 → yerp `1308d09` / yerp-web `a37404a` 路徑同步。
 
 **web（10 筆）**：`8cb88b5` Next→Vite → `d3db87d` 四張關卡卡片 → `442f4bc` 重擬＋執行過程連結
 → `7775708` harness 健康面板 → `240c4de` 四個 view → `fa4d6ac`/`8f47320` PWA 與通知
