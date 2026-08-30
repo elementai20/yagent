@@ -79,3 +79,21 @@ export function ownerSegment(owner: Owner): string {
 export function ownedDir(store: string, owner: Owner, ...rest: string[]): string {
   return path.join(config.workspaceDir, store, ownerSegment(owner), ...rest);
 }
+
+/**
+ * The owner's **tool** workspace — where `write_file` writes, `read_file` reads,
+ * `list_files` lists, and the shell sandbox runs.
+ *
+ * A sibling of the dot-stores (`.sessions/<sub>/`, `.tasks/<sub>/`, …) rather than a
+ * parent of them, so the layout stays store-first throughout. That is what lets
+ * `listTaskOwners()` — and anything else that needs "who exists" — be one readdir
+ * instead of a walk.
+ *
+ * The files here used to sit loose in the workspace root, next to those dot-stores.
+ * Sharing them is not a leak of the same size as sharing a transcript, but it is the
+ * one an agent can *act* through: two people's agents overwriting each other's
+ * `notes.md`, and one reading whatever the other's turn just produced.
+ */
+export function toolWorkspace(owner: Owner): string {
+  return ownedDir('files', owner);
+}

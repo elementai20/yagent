@@ -1,3 +1,4 @@
+import fs from 'fs/promises';
 import OpenAI from 'openai';
 import { complete, completeStreaming } from './llm.js';
 import { loadSession, saveSession, withSessionLock } from './session.js';
@@ -9,7 +10,7 @@ import type { Role } from './roles/types.js';
 import { budgetGate, describeBudget } from './usage/index.js';
 import { llmProvider, meterLlm } from './usage/meter.js';
 import { config } from './config.js';
-import { SOLO_OWNER } from './owner.js';
+import { SOLO_OWNER, toolWorkspace } from './owner.js';
 import { feedbackSection } from './tasks/feedback.js';
 import { getTaskStore } from './tasks/index.js';
 import type { Owner } from './owner.js';
@@ -105,6 +106,7 @@ async function buildSystemPrompt(
   role: Role,
   mode: 'act' | 'advise',
   owner: Owner,
+  workspaceDir: string,
 ): Promise<string> {
   const memory = await getMemoryContext(sessionKey, owner);
 
@@ -197,7 +199,7 @@ ${rosterList || '(no other members)'}
 For multi-file edits or building/running code, call \`dispatch_coding_task\` to delegate to an external coding agent (currently: ${harness}). Provide a precise, self-contained spec; you'll get back the diff/summary to review.
 
 ## Workspace
-${config.workspaceDir}
+${workspaceDir}
 All file operations must stay within the workspace directory.
 ${
   mode === 'advise'
@@ -253,6 +255,11 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
   // entry lands on, and which browsers the events are fanned out to — three answers
   // that must not be able to disagree within one turn.
   const owner = opts.owner ?? SOLO_OWNER;
+  // The owner's tool workspace. Created eagerly because a turn that never writes still
+  // has a shell whose cwd must exist, and `list_files` on a missing directory reads as
+  // "no files" rather than "not set up yet".
+  const workspaceDir = toolWorkspace(owner);
+  await fs.mkdir(workspaceDir, { recursive: true });
   let finalText = '';
 
   await withSessionLock(sessionKey, async () => {
@@ -261,7 +268,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     // role's default; default is 'act'.
     const mode: 'act' | 'advise' = actionMode ?? role.actionMode ?? 'act';
     const history = (await loadSession(sessionKey, owner)) as Message[];
-    const systemPrompt = await buildSystemPrompt(sessionKey, role, mode, owner);
+    const systemPrompt = await buildSystemPrompt(sessionKey, role, mode, owner, workspaceDir);
 
     const messages: Message[] = [
       { role: 'system', content: systemPrompt },
@@ -333,7 +340,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     const keyId = provider;
     const ctx: ToolContext = {
       sessionKey,
-      workspaceDir: config.workspaceDir,
+      workspaceDir,
       channel: channelName,
       roleId: role.id,
       codingAgent: role.codingAgent,

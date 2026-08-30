@@ -40,6 +40,20 @@ import { SOLO_OWNER, ownerSegment, type Owner } from './owner.js';
 
 const STORES = ['.sessions', '.memory', '.context', '.rooms'] as const;
 
+/**
+ * Workspace-root entries that are the *system's*, not a user's, and must not be swept
+ * into anyone's tool workspace.
+ *
+ * An allowlist of what to keep rather than a pattern for what to move: a new dot-store
+ * added later would be silently relocated into one person's file area by a
+ * "move everything that isn't a dot-directory" rule, and the symptom would be that
+ * store reading as empty on the next boot.
+ */
+const SYSTEM_DIRS = new Set([
+  '.sessions', '.memory', '.context', '.rooms', '.tasks', '.usage',
+  '.push', '.auth', '.monitor', '.geo', '.health', 'files',
+]);
+
 /** Owner directories under `.tasks/`, which has been per-owner since it was written. */
 async function witnessedOwners(): Promise<string[]> {
   try {
@@ -77,12 +91,24 @@ async function flatFiles(store: string): Promise<string[]> {
   }
 }
 
+/** Loose entries in the workspace root — the pre-per-owner *tool* workspace. */
+async function looseWorkspaceEntries(): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(config.workspaceDir, { withFileTypes: true });
+    return entries.filter((e) => !SYSTEM_DIRS.has(e.name)).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
 export async function migrateToPerOwner(): Promise<void> {
   const pending: { store: string; files: string[] }[] = [];
   for (const store of STORES) {
     const files = await flatFiles(store);
     if (files.length) pending.push({ store, files });
   }
+  const loose = await looseWorkspaceEntries();
+  if (loose.length) pending.push({ store: '', files: loose });
   if (!pending.length) return;
 
   const total = pending.reduce((n, p) => n + p.files.length, 0);
@@ -97,7 +123,9 @@ export async function migrateToPerOwner(): Promise<void> {
 
   const sub = ownerSegment(owner);
   for (const { store, files } of pending) {
-    const dest = path.join(config.workspaceDir, store, sub);
+    // `store: ''` is the tool workspace: its old home was the workspace root itself,
+    // so the destination is the `files/` store rather than `<root>/<sub>`.
+    const dest = store ? path.join(config.workspaceDir, store, sub) : path.join(config.workspaceDir, 'files', sub);
     await fs.mkdir(dest, { recursive: true });
     for (const name of files) {
       const from = path.join(config.workspaceDir, store, name);
@@ -114,8 +142,19 @@ export async function migrateToPerOwner(): Promise<void> {
       }
       await fs.rename(from, to);
     }
-    console.log(`[migrate] ${store}: ${files.length} 個檔案 → ${store}/${sub}/`);
+    console.log(`[migrate] ${store || '(工作區根目錄)'}: ${files.length} 個項目 → ${store || 'files'}/${sub}/`);
   }
+  // A relocated virtualenv is broken, not moved: `bin/activate` and every console
+  // script have the old absolute path compiled in. Cheaper to say so than to let the
+  // next `pip install` fail with something that reads like a Python problem.
+  const venvs = (pending.find((p) => p.store === '')?.files ?? []).filter((n) => /^\.?venv/i.test(n));
+  if (venvs.length) {
+    console.warn(
+      `[migrate] ⚠️ 搬過去的 ${venvs.join(', ')} 看起來是 virtualenv —— 裡面烙了絕對路徑，` +
+        `搬完就壞了。要用的話請 agent 重建一個。`,
+    );
+  }
+
   console.log(`[migrate] 舊格式資料歸給 ${sub}（${why}）`);
   if (sub !== SOLO_OWNER.sub) {
     // Worth saying out loud rather than leaving to be discovered: CLI and Discord have

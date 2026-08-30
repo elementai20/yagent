@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import type { Executor, ExecOptions, ExecResult } from './types.js';
+import { sandboxKey, type Executor, type ExecOptions, type ExecResult, type SandboxScope } from './types.js';
 
 // The e2b SDK is an optional dependency loaded only when this backend is used,
 // and typed loosely so we don't couple the build to a specific SDK version.
@@ -18,6 +18,8 @@ interface E2BModule {
 
 export function createE2BExecutor(): Executor {
   const sandboxes = new Map<string, Promise<E2BSandbox>>();
+  // Remembered so shutdown can dispose by scope; the map above is keyed by `sandboxKey`.
+  const scopes = new Map<string, SandboxScope>();
 
   async function loadSdk(): Promise<E2BModule> {
     try {
@@ -42,9 +44,13 @@ export function createE2BExecutor(): Executor {
   return {
     name: 'e2b',
 
-    async exec(sessionKey, command, opts: ExecOptions): Promise<ExecResult> {
+    async exec(scope, command, opts: ExecOptions): Promise<ExecResult> {
       try {
-        const sandbox = await getSandbox(sessionKey);
+        // Keyed by owner+session like the other backends. e2b sandboxes are remote, so
+        // there is no host directory to mount — the workspace in `scope` is not used here,
+        // which also means files written in an e2b shell never reach `write_file`'s view.
+        scopes.set(sandboxKey(scope), scope);
+        const sandbox = await getSandbox(sandboxKey(scope));
         const r = await sandbox.commands.run(command, { timeoutMs: opts.timeoutMs });
         return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', exitCode: r.exitCode ?? 0, truncated: false };
       } catch (err) {
@@ -52,15 +58,21 @@ export function createE2BExecutor(): Executor {
       }
     },
 
-    async dispose(sessionKey) {
-      const sb = sandboxes.get(sessionKey);
+    async dispose(scope) {
+      const key = sandboxKey(scope);
+      scopes.delete(key);
+      const sb = sandboxes.get(key);
       if (!sb) return;
-      sandboxes.delete(sessionKey);
+      sandboxes.delete(key);
       await sb.then((s) => s.kill()).catch(() => {});
     },
 
     async disposeAll() {
-      await Promise.all([...sandboxes.keys()].map((k) => this.dispose(k)));
+      // The map is keyed by `sandboxKey`, and killing needs only that key — so this
+      // reconstructs a minimal scope rather than storing every scope for shutdown.
+      await Promise.all(
+        [...scopes.values()].map((scope) => this.dispose(scope)),
+      );
     },
   };
 }

@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../config.js';
+import { toolWorkspace, type Owner } from '../owner.js';
 import { SKIP_DIRS } from '../tools/projectFiles.js';
 
 /**
@@ -32,8 +33,13 @@ export interface FileHit {
 const MAX_DEPTH = 6;
 const VISIT_BUDGET = 4000;
 
-function rootDir(root: FileRoot): string {
-  return root === 'workspace' ? config.workspaceDir : config.projectsRoot;
+/**
+ * `workspace` is the *caller's* tool workspace, not the shared root — the composer's
+ * `@` picker would otherwise offer one person a list of another's files, and the picked
+ * path is absolute, so it would then be read successfully by `read_file`.
+ */
+function rootDir(root: FileRoot, owner: Owner): string {
+  return root === 'workspace' ? toolWorkspace(owner) : config.projectsRoot;
 }
 
 /**
@@ -78,14 +84,14 @@ async function walk(base: string, needle: string, limit: number, root: FileRoot)
  * Search one or both roots. An unconfigured `PROJECTS_ROOT` yields no hits rather
  * than an error — the picker should still work for the workspace alone.
  */
-export async function browseFiles(opts: { root?: FileRoot; q?: string; limit?: number }): Promise<FileHit[]> {
+export async function browseFiles(opts: { root?: FileRoot; q?: string; limit?: number; owner: Owner }): Promise<FileHit[]> {
   const limit = Math.min(Math.max(opts.limit ?? 40, 1), 200);
   const needle = (opts.q ?? '').trim().toLowerCase();
   const roots: FileRoot[] = opts.root ? [opts.root] : ['workspace', 'projects'];
 
   const all: FileHit[] = [];
   for (const r of roots) {
-    const base = rootDir(r);
+    const base = rootDir(r, opts.owner);
     if (!base) continue;
     all.push(...(await walk(base, needle, limit - all.length, r)));
     if (all.length >= limit) break;

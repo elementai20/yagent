@@ -383,6 +383,7 @@ async function handleApi(
       return true;
     }
     const entries = await browseFiles({
+      owner,
       root,
       q: url.searchParams.get('q') ?? '',
       limit: Number(url.searchParams.get('limit') ?? 40),

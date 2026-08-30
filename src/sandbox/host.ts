@@ -1,7 +1,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { config } from '../config.js';
-import type { Executor, ExecOptions, ExecResult } from './types.js';
+import type { ExecOptions, ExecResult, Executor, SandboxScope } from './types.js';
 
 const execAsync = promisify(execFile);
 
@@ -15,14 +15,15 @@ let warned = false;
 export const hostExecutor: Executor = {
   name: 'host',
 
-  async exec(_sessionKey: string, command: string, opts: ExecOptions): Promise<ExecResult> {
+  async exec(scope: SandboxScope, command: string, opts: ExecOptions): Promise<ExecResult> {
     if (!warned) {
       console.warn('[sandbox] SHELL_BACKEND=host — shell runs UNSANDBOXED on this machine. Use docker or e2b in production.');
       warned = true;
     }
     try {
       const { stdout, stderr } = await execAsync('sh', ['-c', command], {
-        cwd: config.workspaceDir,
+        // The owner's tool workspace, not the shared root — same directory write_file writes to.
+        cwd: scope.workspaceDir,
         timeout: opts.timeoutMs,
         maxBuffer: 10 * 1024 * 1024,
       });

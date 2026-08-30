@@ -152,3 +152,94 @@ describe('isolation between two owners', () => {
     expect(await rooms.loadRoom(b.id, { sub: 'user-b' })).not.toBeNull();
   });
 });
+
+describe('tool workspace (期 2)', () => {
+  beforeEach(async () => {
+    fakeLlm().reset();
+    await clearWorkspace();
+  });
+  afterEach(async () => {
+    await clearWorkspace();
+  });
+
+  /** A turn that writes one file through the real `write_file` tool. */
+  async function writeAs(stack: any, owner: { sub: string }, name: string, body: string) {
+    const { runTurn, ToolRegistry } = stack;
+    const { writeFileTool } = await import('../../src/tools/writeFile.js');
+    const registry = new ToolRegistry();
+    registry.register(writeFileTool);
+    fakeLlm().enqueue({ kind: 'toolCalls', toolCalls: [{ id: 'w1', name: 'write_file', args: { filename: name, content: body } }] });
+    fakeLlm().enqueue({ text: 'written' });
+    await runTurn(registry, { sessionKey: `w-${owner.sub}`, text: 'write it', channelName: 'web', owner });
+  }
+
+  it('gives each owner their own files, under the same filename', async () => {
+    // `notes.md` is the canonical case: the agent's habitual scratch file, so two
+    // people's agents were writing to one path and reading each other's last thought.
+    const stack = await loadStack();
+    await writeAs(stack, { sub: 'user-a' }, 'notes.md', 'A 的筆記');
+    await writeAs(stack, { sub: 'user-b' }, 'notes.md', 'B 的筆記');
+
+    const { toolWorkspace } = await import('../../src/owner.js');
+    const fs = await import('fs/promises');
+    expect(await fs.readFile(`${toolWorkspace({ sub: 'user-a' })}/notes.md`, 'utf8')).toBe('A 的筆記');
+    expect(await fs.readFile(`${toolWorkspace({ sub: 'user-b' })}/notes.md`, 'utf8')).toBe('B 的筆記');
+  });
+
+  it('cannot read the other owner’s file, even naming it exactly', async () => {
+    const stack = await loadStack();
+    await writeAs(stack, { sub: 'user-a' }, 'secret.md', 'A 的秘密');
+
+    const { readFileTool } = await import('../../src/tools/readFile.js');
+    const { toolWorkspace } = await import('../../src/owner.js');
+    // Through the registry, because that is the path the loop takes: it turns a throw
+    // into an `Error: …` string, so "file not found" and "refused" both come back as
+    // text the model reads rather than as an exception.
+    const registry = new stack.ToolRegistry();
+    registry.register(readFileTool);
+    const asB = {
+      sessionKey: 's',
+      workspaceDir: toolWorkspace({ sub: 'user-b' }),
+      channel: 'web',
+      owner: { sub: 'user-b' },
+    };
+
+    // Both spellings: the relative name (resolves inside B's own workspace, so it simply
+    // is not there) and A's absolute path (refused by the containment guard, not merely
+    // missed — the guard is what makes knowing the path useless).
+    const relative = await registry.run('read_file', { filename: 'secret.md' }, asB);
+    const absolute = await registry.run(
+      'read_file',
+      { filename: `${toolWorkspace({ sub: 'user-a' })}/secret.md` },
+      asB,
+    );
+    expect(relative).not.toContain('A 的秘密');
+    expect(absolute).not.toContain('A 的秘密');
+    expect(absolute).toContain('outside workspace');
+  });
+
+  it('scopes the composer’s @ file picker to the caller', async () => {
+    const stack = await loadStack();
+    await writeAs(stack, { sub: 'user-a' }, 'a-only.md', 'x');
+
+    const { browseFiles } = await import('../../src/files/browse.js');
+    const mine = await browseFiles({ root: 'workspace', q: 'a-only', owner: { sub: 'user-a' } });
+    const theirs = await browseFiles({ root: 'workspace', q: 'a-only', owner: { sub: 'user-b' } });
+    expect(mine.map((h: any) => h.rel)).toContain('a-only.md');
+    // The picker returns *absolute* paths, so offering B this entry would also make it
+    // readable — the listing is the whole leak, not just a cosmetic one.
+    expect(theirs).toEqual([]);
+  });
+
+  it('keys the shell sandbox by owner as well as session', async () => {
+    const { sandboxKey } = await import('../../src/sandbox/types.js');
+    const a = sandboxKey({ ownerSub: 'a', sessionKey: 'cli', workspaceDir: '/x' });
+    const b = sandboxKey({ ownerSub: 'b', sessionKey: 'cli', workspaceDir: '/y' });
+    expect(a).not.toBe(b);
+    // The separator must be one a validated `sub` can never contain, or
+    // owner "a_" + key "b" and owner "a" + key "_b" become one container.
+    expect(sandboxKey({ ownerSub: 'a_', sessionKey: 'b', workspaceDir: '/x' })).not.toBe(
+      sandboxKey({ ownerSub: 'a', sessionKey: '_b', workspaceDir: '/x' }),
+    );
+  });
+});

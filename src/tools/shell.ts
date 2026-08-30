@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { getExecutor } from '../sandbox/index.js';
+import { SOLO_OWNER } from '../owner.js';
 import type { Tool } from './types.js';
 
 const MAX_OUTPUT = 8000; // chars returned to the model
@@ -27,7 +28,14 @@ export const shellTool: Tool = {
     // usually hard *because* it builds or installs something, and the 15s default
     // turned every one of those into a fake "command failed" the model then retried.
     const timeoutMs = ctx.shellTimeoutMs ?? config.shellTimeoutMs;
-    const result = await getExecutor().exec(ctx.sessionKey, command, { timeoutMs });
+    // The sandbox is scoped to owner + session, and its cwd/mount is the owner's own
+    // tool workspace — the same directory `write_file` writes to, so `ls` shows what the
+    // model just wrote and nothing anyone else wrote.
+    const result = await getExecutor().exec(
+      { ownerSub: (ctx.owner ?? SOLO_OWNER).sub, sessionKey: ctx.sessionKey, workspaceDir: ctx.workspaceDir },
+      command,
+      { timeoutMs },
+    );
 
     const combined = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
     const { text, truncated } = clip(combined);
