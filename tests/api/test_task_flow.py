@@ -8,6 +8,7 @@ POST, which is the property that matters — the agent has no tool that can pass
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -284,3 +285,80 @@ def test_monitor_flags_a_task_the_process_is_not_actually_running(backend, fake_
         # Nothing is mid-turn in a quiet backend, so nothing may claim to be live.
         assert t["livePhase"] is None
         assert t["stale"] is (t["status"] in ("running", "draft"))
+
+
+def test_the_phase_log_records_what_a_transcript_cannot(backend, fake_llm):
+    """階段紀錄 — the flow's own history.
+
+    Built after debugging a task that went wrong across seven turns and left behind
+    only its final state: the transitions existed as events on a socket, which is to
+    say they existed until the browser tab closed. The refusals matter most — in that
+    failure, three identical 「cannot submit_spec」 lines were the whole explanation and
+    they were buried in the middle of a 57-message transcript.
+    """
+    fake_llm.reset()
+    task_id = requests.post(
+        f"{backend}/api/tasks", json={"content": "記錄階段用的任務"}, timeout=10
+    ).json()["task"]["id"]
+
+    # A refused action: nothing to approve while it is still in the backlog.
+    assert requests.post(f"{backend}/api/tasks/{task_id}/approve", timeout=10).status_code == 409
+
+    fake_llm.enqueue(
+        {"tool": "submit_task_spec", "args": {"taskId": task_id, "spec": "一二三"}},
+        "送審了。",
+    )
+    requests.post(f"{backend}/api/tasks/{task_id}/route", json={"roleId": "yale-agent"}, timeout=10)
+    _wait_for_status(backend, task_id, "pending_approval")
+
+    log = requests.get(f"{backend}/api/tasks/{task_id}", timeout=10).json()["task"]["log"]
+    kinds = [e["kind"] for e in log]
+    assert "refused" in kinds, "a refused action has to be visible — it is the usual smoking gun"
+    assert kinds.count("transition") >= 2  # route + submit_spec
+    assert "turn:start" in kinds and "turn:end" in kinds
+
+    refused = next(e for e in log if e["kind"] == "refused")
+    assert refused["action"] == "approve"
+    assert refused["actor"] == "human"
+    assert "cannot approve" in refused["detail"]
+
+    # The turn's accounting is what answers "why did this stage go wrong" without
+    # opening the transcript.
+    ended = next(e for e in log if e["kind"] == "turn:end")
+    assert ended["iterations"] >= 1
+    assert "toolErrors" in ended and "costUSD" in ended
+
+    # Transitions carry who and where.
+    routed = next(e for e in log if e.get("action") == "route_to_agent")
+    assert routed["from"] == "backlog" and routed["to"] == "draft" and routed["actor"] == "human"
+
+
+def test_asking_is_recorded_as_a_gate_not_a_failure(backend, fake_llm):
+    fake_llm.reset()
+    task_id = requests.post(f"{backend}/api/tasks", json={"content": "會被反問的需求"}, timeout=10).json()["task"]["id"]
+
+    fake_llm.enqueue(
+        {"tool": "ask_user", "args": {"taskId": task_id, "question": "族群是誰？這會改變整份 spec。"}},
+        "等你回答。",
+    )
+    requests.post(f"{backend}/api/tasks/{task_id}/route", json={"roleId": "yale-agent"}, timeout=10)
+    asked = _wait_for_status(backend, task_id, "awaiting_input")
+    assert asked["gate"] == "input"
+    assert "族群" in asked["question"]
+    # It asked from drafting, so an answer must resume drafting — not execution.
+    assert asked["questionFrom"] == "draft"
+
+    fake_llm.reset()
+    fake_llm.enqueue(
+        {"tool": "submit_task_spec", "args": {"taskId": task_id, "spec": "針對 BNI 的版本"}},
+        "改好送審了。",
+    )
+    answered = requests.post(
+        f"{backend}/api/tasks/{task_id}/answer", json={"answer": "BNI 商會成員"}, timeout=10
+    )
+    assert answered.status_code == 200
+    _wait_for_status(backend, task_id, "pending_approval")
+
+    # The answer reached the model rather than being recorded and dropped.
+    sent = " ".join(json.dumps(r, ensure_ascii=False) for r in fake_llm.requests)
+    assert "BNI 商會成員" in sent

@@ -1,3 +1,5 @@
+import type { TaskLogEntry } from './log.js';
+
 /**
  * The assistant's task flow — 內容 → 任務 →○審核→ 執行 → 成果 →○編輯→ 存檔 →○回饋.
  *
@@ -104,6 +106,11 @@ export interface Task {
   tag?: string;
   createdAt: number;
   updatedAt: number;
+  /**
+   * What happened at each stage. Append-only, bounded — see log.ts for why it is
+   * separate from the session transcript rather than a copy of it.
+   */
+  log?: TaskLogEntry[];
 }
 
 /**
@@ -148,6 +155,7 @@ export type TaskPatch = Partial<
     | 'error'
     | 'todoId'
     | 'tag'
+    | 'log'
   >
 >;
 

@@ -33,6 +33,7 @@ import { act, emitTaskUpdate } from '../tasks/service.js';
 import { awaitsHuman } from '../tasks/flow.js';
 import { resolveOwner } from '../tasks/owner.js';
 import { listUnusableFor } from '../coding-agent/unusable.js';
+import { recordTurn } from '../tasks/turnlog.js';
 import { listLive, isLive, markDone, markLive } from '../tasks/live.js';
 import { deleteSub, listSubs, saveSub } from '../push/store.js';
 import { isPushConfigured, sendToOwner } from '../push/send.js';
@@ -818,7 +819,9 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
     `真的卡住、少了只有使用者知道的東西，就呼叫 ask_user 停下來問，不要用猜的往下做。`;
   markLive(task.id, 'executing');
   try {
-    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
+    await recordTurn(task.id, 'executing', owner, () =>
+      dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner }),
+    );
     await failIfStuck(task.id, 'running', owner, '執行');
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');
@@ -852,7 +855,9 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
     `如果需求真的模稜兩可、猜錯會浪費一整趟執行，就呼叫 ask_user 問清楚再擬 —— 問問題是這個流程認得的結束方式。`;
   markLive(task.id, 'drafting');
   try {
-    await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
+    await recordTurn(task.id, 'drafting', owner, () =>
+      dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner }),
+    );
     await failIfStuck(task.id, 'draft', owner, '擬稿');
   } catch (err) {
     await act(task.id, 'fail', { error: err instanceof Error ? err.message : String(err) }, owner, 'web');

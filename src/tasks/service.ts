@@ -9,7 +9,8 @@
 
 import { bus } from '../events.js';
 import { getTaskStore } from './index.js';
-import { applyAction, awaitsHuman } from './flow.js';
+import { ACTOR, applyAction, awaitsHuman } from './flow.js';
+import { appendLog, type TaskLogEntry } from './log.js';
 import { notifyGateOpened } from '../push/notify.js';
 import type { ActionPayload, TaskAction } from './flow.js';
 import type { Owner, Task } from './types.js';
@@ -38,6 +39,18 @@ export function emitTaskUpdate(task: Task, opts: { channel: string; action?: Tas
   });
 }
 
+/** Append one line to a task's phase log, without changing anything else. */
+export async function note(
+  taskId: string,
+  owner: Owner,
+  entry: Omit<TaskLogEntry, 'ts'>,
+): Promise<void> {
+  const store = getTaskStore();
+  const task = await store.get(taskId, owner);
+  if (!task) return;
+  await store.update(taskId, { log: appendLog(task.log, { ts: Date.now(), ...entry }) }, owner);
+}
+
 export async function act(
   taskId: string,
   action: TaskAction,
@@ -50,9 +63,30 @@ export async function act(
   if (!task) return { ok: false, error: `unknown task "${taskId}"` };
 
   const outcome = applyAction(task, action, payload);
-  if (!outcome.ok) return { ok: false, error: outcome.error };
+  if (!outcome.ok) {
+    // A refusal is the single most useful line in the log when a task goes wrong: it
+    // is where the agent started fighting the state machine instead of doing the work.
+    await note(taskId, owner, {
+      kind: 'refused',
+      actor: ACTOR[action] ?? 'system',
+      from: task.status,
+      action,
+      detail: outcome.error,
+    });
+    return { ok: false, error: outcome.error };
+  }
 
   const gateBefore = awaitsHuman(task);
+  outcome.patch.log = appendLog(task.log, {
+    ts: Date.now(),
+    kind: 'transition',
+    actor: ACTOR[action] ?? 'system',
+    from: task.status,
+    to: outcome.patch.status ?? task.status,
+    action,
+    // The reason a person gave is the part that explains the flow later.
+    detail: payload.reason ?? payload.question ?? payload.answer ?? payload.error ?? payload.feedback,
+  });
   const updated = await store.update(taskId, outcome.patch, owner);
   if (!updated) return { ok: false, error: `task "${taskId}" vanished mid-update` };
 
