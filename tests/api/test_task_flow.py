@@ -362,3 +362,39 @@ def test_asking_is_recorded_as_a_gate_not_a_failure(backend, fake_llm):
     # The answer reached the model rather than being recorded and dropped.
     sent = " ".join(json.dumps(r, ensure_ascii=False) for r in fake_llm.requests)
     assert "BNI 商會成員" in sent
+
+
+def test_a_turn_that_produced_work_is_not_reported_as_producing_nothing(backend, fake_llm):
+    """Measured, and the message was simply false.
+
+    An execution turn recorded three deliverables, then ended with four questions in
+    plain text instead of calling submit_for_review. The task was marked failed with
+    「執行的回合結束了，但沒有交出任何東西」 — while three finished reports sat on the
+    task underneath it. Failing there discards a whole execution's output over a
+    missing state transition.
+    """
+    fake_llm.reset()
+    task_id = requests.post(f"{backend}/api/tasks", json={"content": "會產出但忘記送審"}, timeout=10).json()["task"]["id"]
+
+    fake_llm.enqueue({"tool": "submit_task_spec", "args": {"taskId": task_id, "spec": "做三份東西"}}, "送審了。")
+    requests.post(f"{backend}/api/tasks/{task_id}/route", json={"roleId": "yale-agent"}, timeout=10)
+    _wait_for_status(backend, task_id, "pending_approval")
+
+    # Records a deliverable, then stops to ask — in prose, which is the whole problem.
+    fake_llm.reset()
+    fake_llm.enqueue(
+        {"tool": "add_task_result", "args": {"taskId": task_id, "title": "大綱", "kind": "report", "body": "內容"}},
+        "Phase 1 完成。停下等你確認：定價這樣可以嗎？",
+    )
+    requests.post(f"{backend}/api/tasks/{task_id}/approve", timeout=10)
+
+    reviewing = _wait_for_status(backend, task_id, "pending_review")
+    assert reviewing["gate"] == "review"
+
+    body = requests.get(f"{backend}/api/tasks/{task_id}", timeout=10).json()
+    assert len(body["results"]) == 1
+
+    # And the question it asked in prose has to survive somewhere a person will see it.
+    notes = [e for e in body["task"]["log"] if e["kind"] == "note"]
+    assert any("定價" in (e.get("detail") or "") for e in notes), "the turn's last words must not be dropped"
+    assert any("已代為送審" in (e.get("detail") or "") for e in notes)

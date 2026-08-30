@@ -29,7 +29,7 @@ import { handleAuthApi } from '../auth/routes.js';
 import { assertAuthConfig, authenticate, authenticateUpgrade, describeAuthState, isAuthEnabled, isPublicApiPath } from '../auth/guard.js';
 import type { AuthUser } from '../auth/types.js';
 import { getTaskStore, listTaskStores } from '../tasks/index.js';
-import { act, emitTaskUpdate } from '../tasks/service.js';
+import { act, emitTaskUpdate, note } from '../tasks/service.js';
 import { awaitsHuman } from '../tasks/flow.js';
 import { resolveOwner } from '../tasks/owner.js';
 import { listUnusableFor } from '../coding-agent/unusable.js';
@@ -789,18 +789,41 @@ function noteRejectedUpgrade(req: http.IncomingMessage): void {
  * 「正在擬架構」 while the agent's explanation sat in a session nobody would open.
  */
 async function failIfStuck(taskId: string, stuckIn: TaskStatus, owner: Owner, what: string): Promise<void> {
-  const task = await getTaskStore().get(taskId, owner);
+  const store = getTaskStore();
+  const task = await store.get(taskId, owner);
+  const said = takeLastText(taskId);
+
+  // Whatever happens next, do not lose what it said. It is usually a question that
+  // should have gone through `ask_user` — measured twice, once after producing nothing
+  // and once after producing three deliverables, so the prompt rule is not enough by
+  // itself. The phase log is where a person will actually find it.
+  if (said) {
+    await note(taskId, owner, { kind: 'note', actor: 'agent', detail: `回合最後說的話：\n${said.slice(0, 1200)}` });
+  }
+
   if (!task || task.status !== stuckIn) return; // it advanced; nothing to do
+
+  // It recorded deliverables and then forgot to open the gate. Failing would be both
+  // wrong and wasteful: the work is on the task, and the message would read 「沒有交出
+  // 任何東西」 with three finished reports sitting right under it — which is exactly
+  // what happened. Open the review gate instead; if the questions it left unanswered
+  // matter, the human rejects and their answer becomes the reason.
+  if (stuckIn === 'running' && (await store.listResults(taskId, owner)).length > 0) {
+    await act(taskId, 'submit_result', {}, owner, 'web');
+    await note(taskId, owner, {
+      kind: 'note',
+      actor: 'system',
+      detail: '執行的回合記錄了成果卻沒有呼叫 submit_for_review —— 已代為送審。',
+    });
+    return;
+  }
 
   // When a harness reported itself unusable during that turn, its remedy is the most
   // useful thing to put in front of a person, so it leads.
   const unusable = listUnusableFor(`task:${taskId}`);
-  const said = takeLastText(taskId);
   const detail = unusable.length
     ? unusable.map(([harness, u]) => `coding harness「${harness}」不可用（${u.kind}）：${u.remedy}`).join('\n')
-    : `${what}的回合結束了，但沒有交出任何東西。` +
-      // Keep what it said. Usually it is a question it should have asked through
-      // ask_user, and throwing it away makes the user re-derive it from the transcript.
+    : `${what}的回合結束了，沒有交出成果，也沒有用 ask_user 提問。` +
       (said ? `\n\n它最後說的是：\n${said.slice(0, 1200)}` : '按「看執行過程」可以看到它做了什麼。');
   await act(taskId, 'fail', { error: detail }, owner, 'web');
 }
