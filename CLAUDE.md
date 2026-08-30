@@ -12,7 +12,7 @@ This is the **backend** of `star-map-y`, three sibling repos under one parent di
 ```
 star-map-y/
   yagent-backend/   ← you are here (agent gateway, loop, tools, roles, knowledge)
-  yagent-web/       ← the Next.js UI, formerly yagent's web/ subdirectory
+  yagent-web/       ← the Vite + React UI, formerly yagent's web/ subdirectory
   workadventure/    ← upstream WorkAdventure clone (the game world shell)
 ```
 
@@ -27,13 +27,13 @@ npm install
 npm run dev:cli   # CLI REPL — no Discord/token plumbing, the fastest dev loop
 npm run dev       # tsx watch on src/index.ts; starts Discord if DISCORD_TOKEN is set
 npm run dev:web   # tsx watch + --web flag: starts the REST/WS API on WEB_PORT (no web dev server)
-npm run dev:all   # backend (dev:web) + Next.js dev server for ../yagent-web, concurrently
+npm run dev:all   # backend (dev:web) + Vite dev server for ../yagent-web, concurrently
 npm run build     # tsc → dist/
 npm start         # node dist/index.js --web (run build first)
 
-# Next.js web UI (in ../yagent-web)
-npm --prefix ../yagent-web run dev    # Next dev server on :3000 (talks to backend via NEXT_PUBLIC_API_BASE)
-npm run web:build                     # next build (static export) → ../yagent-web/dist, served by the backend in prod
+# Web UI (in ../yagent-web)
+npm --prefix ../yagent-web run dev    # Vite dev server on :3000 (talks to backend via VITE_API_BASE)
+npm run web:build                     # tsc --noEmit && vite build → ../yagent-web/dist, served by the backend in prod
 ```
 
 ```bash
@@ -191,7 +191,9 @@ A `Channel` (`src/channels/types.ts`) has `name`, `start(onMessage)`, and `sendR
 
 ## Web UI (`../yagent-web`)
 
-A separate Next.js 15 (App Router) + shadcn/ui + Zustand app (own `package.json` and own git repo — a sibling directory, not part of this TS project/build). Paths below are relative to that repo; the old `web/` prefix is gone. It's a **static export** (`output: 'export'` in `next.config.mjs`) — the whole app is client-only (WebSocket, Web Speech, store view state). `lib/store.ts` is the Zustand store (`immer` middleware) holding the `apply()` reducer that turns the `AgentEvent` stream into a per-session view model (turns → iterations → tool calls/results); `lib/useAgentSocket.ts` owns the WebSocket connection + auto-reconnect, `lib/useSpeech.ts` wraps the Web Speech API with a server-transcription (`/api/transcribe`) fallback; `lib/types.ts` mirrors the backend event/REST shapes. `app/page.tsx` is the client entry: a **persistent left sidebar** (`components/Sidebar.tsx`) + a main pane that switches on `store.view` (`welcome` ↔ `session` ↔ `settings`, no client router); components live in `components/*.tsx` with shadcn primitives under `components/ui/`. The backend origin comes from `NEXT_PUBLIC_API_BASE` (inlined at build; `.env.development` → `http://localhost:3001`, `.env.production` → the deployed backend). `npm run build` runs `next build` then renames the export `out/` → `dist/`, so `web.ts` (`WEB_DIST` → `../yagent-web/dist`) and a static deploy both keep serving `dist/`.
+A separate **Vite + React 19** + shadcn/ui + Zustand app (own `package.json` and own git repo — a sibling directory, not part of this TS project/build). Paths below are relative to that repo; the old `web/` prefix is gone. The whole app is **client-only** (WebSocket, Web Speech, store view state) — there is no server and no API route. `lib/store.ts` is the Zustand store (`immer` middleware) holding the `apply()` reducer that turns the `AgentEvent` stream into a per-session view model (turns → iterations → tool calls/results); `lib/useAgentSocket.ts` owns the WebSocket connection + auto-reconnect, `lib/useSpeech.ts` wraps the Web Speech API with a server-transcription (`/api/transcribe`) fallback; `lib/types.ts` mirrors the backend event/REST shapes. `App.tsx` is the entry (mounted by `main.tsx` into `index.html`): a **persistent left sidebar** (`components/Sidebar.tsx`) + a main pane that switches on `store.view` (`welcome` ↔ `session` ↔ `settings`, no client router); components live in `components/*.tsx` with shadcn primitives under `components/ui/`. The backend origin comes from `VITE_API_BASE` (inlined at build; `.env.development` → `http://localhost:3001`, `.env.production` → empty = same-origin).
+
+> **It was Next.js 15 with `output: 'export'` until 2026-08-30** — which is Next with essentially everything turned off: the entire codebase used exactly one Next API, the `Metadata` type, to set a `<title>`. The swap bought three things. Build time went from seconds to ~0.5s. The `out/` → `dist/` rename step disappeared, because Vite writes `dist/` directly — which is already where `WEB_DIST` and the Zeabur static deploy look. And `base: './'` makes asset paths **relative**, which is the precondition for ever packaging this as an app shell: absolute `/assets/…` 404s the moment the same bundle is opened from a subpath or a `file://` URL. The directory layout was deliberately left alone (`components/`, `lib/` still at the root, `@` still the project root), so the migration was a build swap rather than a file move. Tailwind stayed on **v3** on purpose — v4 is a breaking, CSS-first config rewrite, and bundling it with this change would have made any visual regression impossible to attribute.
 
 ## Game world (`../workadventure`)
 
