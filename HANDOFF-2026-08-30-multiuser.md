@@ -12,8 +12,8 @@
 | | |
 |---|---|
 | 分支 | `refactor/vite_multiUser_stateFlow_pwa`（**沒有 push**，remote 是公開 repo）|
-| 狀態 | 設計文件的期 0–3 全部做完 |
-| 檢查 | vitest **168** ＋ tsc ＋ pytest **47** 全綠；兩邊 build 綠 |
+| 狀態 | 設計文件的期 0–3 全部做完；**期 4（能力按 operator）2026-08-30 晚補上** |
+| 檢查 | vitest **182** ＋ tsc ＋ pytest **47** 全綠；兩邊 build 綠 |
 | 實跑 | 真 workspace 複本上開機遷移、以搬遷後的 sub 登入拿回 21 個 session |
 
 **這條線是 auth 那輪的續集**：auth 做的是「門」（誰進得來），這輪做的是門後面的
@@ -71,6 +71,13 @@ key 現在**只在同一個 owner 內唯一** —— 每個人都有一個 `cli`
 3. **一個人的白名單是所有這些 bug 都看不見的設定。** pytest 每一個既有 fixture 都
    只放一個 email。新增的 `backend_two_users` 才是能看見問題的那個 —— 而它一上線就
    被啟動閘門擋下來，那也是對的。
+4. **第 1 課漏了一個地方，而且是同一個形狀。**（2026-08-30 晚補）`RunTurnOptions.owner`
+   當時留成 `owner?: Owner` 配 `?? SOLO_OWNER`，三個 `runTurn` 呼叫點裡
+   `delegate_to_role` 就是沒傳 —— 所以**每一個委派的子回合都以 solo 在跑**：
+   子 session、記憶、context、工具工作區全部寫到別人的目錄，兩個人同時委派還共用同一個。
+   tsc 全綠、168 個 vitest 全綠、47 個 pytest 全綠。
+   最毒的一點：那個檔案自己會讀 `ctx.owner` 去發事件，所以 **UI 上的歸屬是對的**，
+   只有落地的檔案不對。改成必填之後編譯器立刻把它指出來。
 
 ---
 
@@ -89,9 +96,11 @@ key 現在**只在同一個 owner 內唯一** —— 每個人都有一個 `cli`
 monitor 的 `countToday()` 更硬：那是**這把 token 的**每日配額，不是人的。按人算會
 告訴第二個使用者他今天第 1 次呼叫，而共用額度早就沒了。
 
-**Q：`PROJECTS_ROOT` 怎麼隔離？** → **隔離不了。** 它是機器的磁碟，不是誰的資料。
-這是這輪唯一一個「做不到，所以改成拒絕」的地方 —— 由啟動閘門擋住「兩個人 + 它還開著」
-這個組合。
+**Q：`PROJECTS_ROOT` 怎麼隔離？** → **隔離不了，但可以只給一個人。**
+它是機器的磁碟，不是誰的資料，所以沒有「按人切目錄」這個選項。
+原本的處理是啟動閘門擋住「兩個人 + 它還開著」；**期 4 把它改成按 operator 授權**
+（§5）—— 分辨出「可以登入」和「可以碰這台機器」是兩句不同的話之後，
+第二個人進來就不用再拿你自己的工具去換。
 
 **Q：資料庫呢？** → **還是不用。** 三個觸發條件（多 replica / 真的做使用者管理 /
 跨使用者稽核查詢）一個都還沒到。而且就算上了 DB，`write_file` 和 `shell` 還是需要
@@ -99,21 +108,37 @@ monitor 的 `countToday()` 更硬：那是**這把 token 的**每日配額，不
 
 ---
 
-## 5. 啟動硬閘門（`src/startupGuard.ts`）
+## 5. 能力按 operator（`src/capabilities.ts`）＋ 啟動硬閘門（`src/startupGuard.ts`）
 
-`AUTH_ALLOWED_EMAILS` 超過一個人時，下面三項還開著就**拒絕啟動**：
+三項通到主機的能力 —— `shell`（host 後端）、`PROJECTS_ROOT` 的兩個讀取工具、
+`dispatch_coding_task` —— **沒有路徑可以隔離**。所以它們改成只有 **operator** 拿得到：
 
-| 開著的東西 | 為什麼擋 | 怎麼關 |
-|---|---|---|
-| `ALLOW_SHELL=true` + `SHELL_BACKEND=host` | host 後端沒有沙箱。cwd 已經是他自己的目錄了，但 `cd /` 照樣能跑 | `SHELL_BACKEND=docker`（會過）或 `ALLOW_SHELL=false` |
-| `PROJECTS_ROOT` | 機器的磁碟，本質隔離不了 | 拿掉它 |
-| `ALLOW_CODING_AGENT=true` | 在模型自己選的目錄裡，用你的訂閱跑 harness | `ALLOW_CODING_AGENT=false` |
+```
+AUTH_OPERATOR_EMAILS=yale918@gmail.com   # AUTH_ALLOWED_EMAILS 的子集
+```
+
+- 沒設 ＋ 白名單只有一個人 → 就是那個人（本 repo 一直以來的樣子，行為不變）
+- 沒設 ＋ 白名單兩個人以上 → **沒有人**。忘了設一個環境變數不可以等於把主機發出去
+- auth 整個關掉 → 都算 operator（單人共用工作區，本來就是這樣）
+- `SOLO_OWNER`（CLI／Discord）→ 算 operator。人已經坐在這台機器前面了，拿掉 shell 沒有換到任何安全
+
+過濾點只有一個：`runTurn` 的工具過濾鏈。使用者回合、房間發言、`/api/dispatch`、
+以及**委派的子回合**全部經過它。另外補了 `/api/files` ——它是 `PROJECTS_ROOT`
+唯一不經過工具的出口，而且前端不帶 `root` 參數時預設會掃兩個根。
+
+⚠️ **這是「檢查」，不是「路徑」**，跟這輪的核心原則相反 —— 但 `shell` 沒有別的地方
+可以指。所以緩解方式是這個 repo 已經在用的那招（`isPublicApiPath()`）：
+把**受限的東西**列成一份名單 `HOST_TOOLS`，`tests/unit/capabilities.test.ts`
+拿它跟真的工具名對釘，新增工具忘了列進去會在那裡爆掉。
+
+**閘門的觸發條件因此改了**：從「`AUTH_ALLOWED_EMAILS` 超過一個人」變成
+「**operator** 超過一個人」。第二個人登入不再需要關掉你自己的工具；但兩個 operator
+還是拒絕啟動 —— 那就是兩個人用你的身分在同一台機器上跑任意程式，process 裡的任何
+過濾都不會讓它變安全。
 
 **為什麼是拒絕而不是警告**：警告是一行印在沒人看的伺服器上的日誌，而它預告的失敗是
-無聲的。閘門的意義是「不安全的設定不能靠**忘記**抵達」。
-
-**為什麼看白名單而不是看現在誰登入**：兩個人在場會不安全的能力，從第二個人**可以**
-登入的那一刻就不安全了。
+無聲的。閘門的意義是「不安全的設定不能靠**忘記**抵達」。開機另外印一行
+`describeOperators()`，因為「roster 解析成沒有人」跟「解析成你」在開機畫面上長得一樣。
 
 錯誤訊息一次列出全部違規項、每項都帶怎麼關 —— 只說「不行」的拒絕會被人用刪掉檢查
 來繞過，一次報一個問題會把五分鐘的修正變成五次部署。
@@ -141,12 +166,19 @@ monitor 的 `countToday()` 更硬：那是**這把 token 的**每日配額，不
 
 ## 7. 沒做 / 沒驗證的事（照實記）
 
-- **第二個人可以登入了，但用不了工具。** shell / coding harness / `PROJECTS_ROOT`
-  對他是關著的（閘門要求）。要讓他也能用，需要**每人自己帶憑證** —— 沒設計。
+- **第二個人可以登入，你自己的工具也還在，但他仍然用不了那三項。**
+  期 4 把「全機器關掉」換成「只有 operator 有」，所以現在**可以**在工具全開的狀態下
+  測第二個帳號了。沒變的是：guest 完全碰不到 shell / coding harness / `PROJECTS_ROOT`。
+  要讓他也能用，需要**每人自己帶憑證** —— 仍然沒設計，而且那才是真正的大工程。
 - **`POST /api/roles/:id` 誰都能改全公司設定**（漏點 #11）。大概是刻意共用，
   同 `roles.json` / `skills/` / `knowledge/` —— 但沒有人明確決定過。
 - **從來沒有兩個真人同時用過。** 雙人路徑全部是 pytest 用兩把 JWT 驗的
   （`tests/api/test_multi_user.py`），不是兩台裝置兩個 Google 帳號。
+  **這是現在該做的下一件事** —— 期 4 就是為了讓它做得成而做的。
+- **`AUTH_OPERATOR_EMAILS` 的行為沒有 pytest 層的覆蓋。** vitest 釘了解析規則、
+  工具過濾、委派不能提權（`tests/unit/capabilities.test.ts`、
+  `tests/integration/ownership.test.ts`），但沒有一個 pytest 用 guest 的 JWT 去打
+  `/api/files?root=projects` 確認拿到 403。
 - **`SHELL_BACKEND=docker` 的雙人情境沒實跑過。** 容器命名與掛載的邏輯改了，
   單元測試釘住 key 的形狀，但沒有真的起過兩個容器。
 - **前端一行都沒動**，所以 UI 上沒有任何「這是誰的」的呈現。目前不需要（每個人
@@ -160,7 +192,11 @@ monitor 的 `countToday()` 更硬：那是**這把 token 的**每日配額，不
 `345a9cd` 期 1a 四個對話 store 按人 → `0e51c12` 期 1b WS 過濾＋停止按人 →
 `9a98b10` 啟動硬閘門 → `6b68fc3` 遷移的 CLI/Discord 提醒 →
 `565d60a`/`b43bc85` 文件 → `df14b5d` 雙人 fixture →
-`1abff84` 期 2a 工具工作區 → `cb17880` 期 2b+3b monitor/geo/帳本視野＋user 預算
+`1abff84` 期 2a 工具工作區 → `cb17880` 期 2b+3b monitor/geo/帳本視野＋user 預算 →
+`fbfa289` 本文件
+
+**期 4（2026-08-30 晚）**：修 `delegate_to_role` 掉 owner ＋ 把 `owner` 從選填改成必填
+＋ `src/capabilities.ts` 能力按 operator ＋ 閘門改看 operator 人數。
 
 ---
 
@@ -170,3 +206,8 @@ monitor 的 `countToday()` 更硬：那是**這把 token 的**每日配額，不
 給 owner 一個預設值、把欄位設成選填、白名單只放一個人 —— 三種寫法都全綠，
 而三種都讓隔離不存在。要讓編譯器幫忙，就得刻意把東西設成**必填**，
 並且**測試要跑在會出問題的那個設定上**。
+
+而期 4 補的那一課是這句話的下一層：**這條規則自己也會被漏掉。**
+第 1 課寫下來的當天，同一個檔案裡就還留著一個 `owner?:` 配 `?? SOLO_OWNER`，
+撐了整整一輪的「全綠」。所以把欄位設成必填不是收工的動作，是**要一路做到沒有任何
+一個預設值為止** —— 有一個活著，它就是那個沒有人會發現的洞。

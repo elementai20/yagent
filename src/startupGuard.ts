@@ -1,8 +1,8 @@
 import { config } from './config.js';
+import { operatorEmails } from './capabilities.js';
 
 /**
- * Refuse to start with a second person on the allowlist while the agent can still
- * reach the *host*.
+ * Refuse to start when **more than one person** can reach the *host*.
  *
  * Data isolation is done, and so is the workspace: sessions, memory, context, rooms,
  * tasks and the **tool workspace** are all per owner, the event fan-out is filtered,
@@ -29,16 +29,25 @@ import { config } from './config.js';
  * be reached by *forgetting* — the same reasoning as `AUTH_ALLOWED_EMAILS` admitting
  * nobody when empty, and as a half-configured auth gate being a startup error.
  *
- * ## Why it keys on the allowlist
+ * ## Why it now keys on the operator roster, not the allowlist
  *
- * `AUTH_ALLOWED_EMAILS` is the only statement anywhere of how many people may get in.
- * One entry (or auth off entirely) is the single-operator setup this repo was built
- * as, and nothing here changes for it. Adding the second email is the exact moment the
- * assumption stops holding — so that is the moment to check.
+ * It used to refuse whenever `AUTH_ALLOWED_EMAILS` had a second entry, because there
+ * was no way to say "this person signs in, that person also gets the host" separately
+ * — so the only way to let a second person in was to turn these capabilities off for
+ * *everyone*, the operator included. `src/capabilities.ts` splits those two statements
+ * apart: a non-operator never sees these tools, so a second **allowed** person is no
+ * longer the dangerous thing.
  *
- * Note it does **not** check who is currently signed in. A capability that is unsafe
- * with two people is unsafe from the moment the second one *may* sign in, not from the
- * moment they first do.
+ * A second **operator** still is. Two people with `shell` on the host backend is two
+ * people running arbitrary code as you on one machine, and no filter in this process
+ * changes that. So the trigger moved rather than disappeared, and it still fires on
+ * configuration rather than on who happens to be signed in: a capability that is
+ * unsafe with two operators is unsafe from the moment the second one *may* sign in.
+ *
+ * The default keeps this from being a widening. With `AUTH_OPERATOR_EMAILS` unset and
+ * two or more allowed emails, `operatorEmails()` resolves to **nobody** — the same
+ * amount of host access the old refuse-to-boot produced, reached by booting instead of
+ * by failing. You opt back in by naming the operator, which is one name in one place.
  */
 
 export interface HostCapability {
@@ -86,19 +95,20 @@ export function hostReachingCapabilities(): HostCapability[] {
  * than advice.
  */
 export function assertSafeForMultipleUsers(): void {
-  if (config.authAllowedEmails.length <= 1) return;
+  const operators = operatorEmails();
+  if (operators.length <= 1) return;
   const found = hostReachingCapabilities();
   if (!found.length) return;
 
   const lines = found.map((c) => `  ✗ ${c.what}\n      → ${c.risk}\n      → 關掉：${c.fix}`);
   throw new Error(
-    `[guard] 拒絕啟動：AUTH_ALLOWED_EMAILS 有 ${config.authAllowedEmails.length} 個人，` +
-      `但下面這些能力還通到這台機器本身：\n\n${lines.join('\n\n')}\n\n` +
-      `資料隔離與工作區隔離都做好了（sessions / memory / context / rooms / tasks / ` +
-      `**檔案** 全部按人分目錄，WS 只送給該送的人，shell 沙箱按 owner 分）。\n` +
-      `剩下的是**繞過工作區**的那幾項 —— 它們不是「檢查一下擁有者」或「換一個目錄」` +
-      `擋得住的，因為它們根本不經過那兩者。把它們關掉，第二個人就可以進來（能做的事會` +
-      `少一些）；要讓他也能用，得先有真正的沙箱（SHELL_BACKEND=docker 已經可以）` +
-      `或每人自己帶憑證。`,
+    `[guard] 拒絕啟動：AUTH_OPERATOR_EMAILS 有 ${operators.length} 個人` +
+      `（${operators.join('、')}），而下面這些能力通到這台機器本身：\n\n${lines.join('\n\n')}\n\n` +
+      `這幾項不是「檢查一下擁有者」或「換一個目錄」擋得住的，因為它們根本不經過那兩者 ——` +
+      `兩個 operator 就是兩個人用你的身分在同一台機器上跑任意程式。\n\n` +
+      `**注意這擋的是 operator 的人數，不是可以登入的人數。** 允許名單要放幾個人都行：` +
+      `非 operator 根本看不到這些工具（src/capabilities.ts），也讀不到 PROJECTS_ROOT。` +
+      `所以想讓第二個人進來測試，把 AUTH_OPERATOR_EMAILS 留一個人就好，` +
+      `你自己的工具一個都不用關。`,
   );
 }

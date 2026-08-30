@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../config.js';
 import { toolWorkspace, type Owner } from '../owner.js';
+import { isOperator } from '../capabilities.js';
 import { SKIP_DIRS } from '../tools/projectFiles.js';
 
 /**
@@ -87,7 +88,15 @@ async function walk(base: string, needle: string, limit: number, root: FileRoot)
 export async function browseFiles(opts: { root?: FileRoot; q?: string; limit?: number; owner: Owner }): Promise<FileHit[]> {
   const limit = Math.min(Math.max(opts.limit ?? 40, 1), 200);
   const needle = (opts.q ?? '').trim().toLowerCase();
-  const roots: FileRoot[] = opts.root ? [opts.root] : ['workspace', 'projects'];
+  // `PROJECTS_ROOT` is the machine's disk, so it is the operator's, exactly as it is
+  // for `read_project_file`. Enforced here rather than only at the route because with
+  // no `root` param this searches *both* roots — a guest asking for `?q=foo` would
+  // otherwise be handed absolute paths into every repo on the box, without ever
+  // naming the root that was denied to them.
+  const candidates: FileRoot[] = opts.root ? [opts.root] : ['workspace', 'projects'];
+  const roots: FileRoot[] = candidates.filter(
+    (r) => r !== 'projects' || isOperator(opts.owner),
+  );
 
   const all: FileHit[] = [];
   for (const r of roots) {

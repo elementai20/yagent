@@ -150,12 +150,24 @@ silently share state.
 
 `src/migrate.ts` moves a pre-existing flat workspace into this layout once, at startup.
 
-> **Multi-user status**: data isolation is done (per-owner stores, an owner-filtered WebSocket
-> fan-out, per-owner abort, `ownerSub` on every `UsageEntry` and `AgentEvent`). **Execution
-> isolation is not** — one shared `workspaceDir` for tools, one machine, one set of credentials.
-> `src/startupGuard.ts` refuses to boot with more than one `AUTH_ALLOWED_EMAILS` entry while
-> `shell` on the host backend, `PROJECTS_ROOT`, or `dispatch_coding_task` is still on. See
-> `stored_design_multi_user.md` 期 2–3.
+> **Multi-user status**: data isolation is done (per-owner stores, a per-owner tool
+> workspace, an owner-filtered WebSocket fan-out, per-owner abort, `ownerSub` on every
+> `UsageEntry` and `AgentEvent`). **`owner` is required, not optional**, on
+> `RunTurnOptions`, `ToolContext` and `IncomingMessage` — it was optional-with-a-default,
+> and `delegate_to_role` simply never passed it, so every delegated sub-turn persisted as
+> `solo` and two users' delegated turns shared one directory while tsc and 168 tests stayed
+> green. Channels with no sign-in (CLI, Discord) now state `SOLO_OWNER` themselves.
+>
+> **Execution isolation is per-capability, not per-credential.** The three things that reach
+> past a workspace — `shell` on the `host` backend, `PROJECTS_ROOT`, `dispatch_coding_task` —
+> cannot be isolated by a path, so `src/capabilities.ts` restricts them to **operators**
+> (`AUTH_OPERATOR_EMAILS`; unset resolves to the lone allowed email, or to *nobody* once the
+> allowlist has two — never to everybody). Non-operators sign in normally and never see those
+> tools, and `/api/files` drops the projects root for them too. `src/startupGuard.ts` now
+> refuses to boot on **two or more operators** with any of them on, not on two allowed
+> emails — so a second person no longer costs the operator their own tools. Still one machine
+> and one set of credentials: a guest cannot use those tools *at all*. See
+> `stored_design_multi_user.md` 期 2–4.
 
 ## Extension points
 

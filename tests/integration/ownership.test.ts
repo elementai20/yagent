@@ -379,3 +379,112 @@ describe('delegation carries the owner', () => {
     expect(b).not.toContain('A 的機密');
   });
 });
+
+describe('host capabilities are the operator’s (期 4)', () => {
+  beforeEach(async () => {
+    fakeLlm().reset();
+    await clearWorkspace();
+  });
+  afterEach(async () => {
+    await clearWorkspace();
+  });
+
+  /**
+   * The reason the startup guard used to be all-or-nothing.
+   *
+   * `shell`, `dispatch_coding_task` and the two `PROJECTS_ROOT` readers go through
+   * neither an ownership check nor a per-owner directory, so before this filter the
+   * only way to admit a second person was to turn them off for *everyone* — which is
+   * why the second account has never been exercised against a realistic setup. These
+   * pin the replacement: same registry, same turn, different owner, different tools.
+   */
+  const AUTH_ON = {
+    AUTH_GOOGLE_CLIENT_ID: 'cid',
+    AUTH_GOOGLE_CLIENT_SECRET: 'csecret',
+    AUTH_JWT_SECRET: 'jsecret',
+    AUTH_ALLOWED_EMAILS: 'op@example.com,guest@example.com',
+    AUTH_OPERATOR_EMAILS: 'op@example.com',
+  };
+
+  function hostToolRegistry(ToolRegistry: any) {
+    const registry = new ToolRegistry();
+    for (const name of ['shell', 'dispatch_coding_task', 'list_project_files', 'read_project_file', 'read_file']) {
+      registry.register({
+        name,
+        description: `stub ${name}`,
+        parameters: { type: 'object', properties: {} },
+        async run() {
+          return 'ok';
+        },
+      });
+    }
+    return registry;
+  }
+
+  async function toolsOfferedTo(owner: { sub: string; email?: string }) {
+    const { runTurn, ToolRegistry } = await loadStack(AUTH_ON);
+    fakeLlm().reset();
+    fakeLlm().enqueue({ text: 'ok' });
+    await runTurn(hostToolRegistry(ToolRegistry), {
+      sessionKey: `caps-${owner.sub}`,
+      text: 'go',
+      channelName: 'web',
+      owner,
+    });
+    return fakeLlm()
+      .lastRequest()!
+      .body.tools.map((t: any) => t.function.name);
+  }
+
+  it('offers the operator everything, and the guest none of the host tools', async () => {
+    const forOperator = await toolsOfferedTo({ sub: 'sub-op', email: 'op@example.com' });
+    expect(forOperator).toEqual(
+      expect.arrayContaining(['shell', 'dispatch_coding_task', 'list_project_files', 'read_project_file']),
+    );
+
+    const forGuest = await toolsOfferedTo({ sub: 'sub-guest', email: 'guest@example.com' });
+    // The guest keeps ordinary work — this is a capability boundary, not a demotion
+    // to read-only. `advise` mode is the separate axis for that.
+    expect(forGuest).toContain('read_file');
+    for (const denied of ['shell', 'dispatch_coding_task', 'list_project_files', 'read_project_file']) {
+      expect(forGuest).not.toContain(denied);
+    }
+  });
+
+  it('does not let a guest get host tools back by delegating', async () => {
+    // The escalation the delegation-owner fix is load-bearing for. A sub-turn that
+    // ran as `solo` would be an operator (the CLI exemption), so a guest could have
+    // reached `shell` through any role — the filter would have been decoration.
+    const { runTurn, ToolRegistry } = await loadStack(AUTH_ON);
+    const { createDelegateRoleTool } = await import('../../src/tools/delegateRole.js');
+
+    const registry = hostToolRegistry(ToolRegistry);
+    registry.register(createDelegateRoleTool(registry));
+
+    fakeLlm().reset();
+    fakeLlm().enqueue({
+      kind: 'toolCalls',
+      toolCalls: [{ id: 'd1', name: 'delegate_to_role', args: { role: 'engineer', task: '幫我跑 shell' } }],
+    });
+    fakeLlm().enqueue({ text: 'delegate done' });
+    fakeLlm().enqueue({ text: 'ok' });
+
+    await runTurn(registry, {
+      sessionKey: 'caps-deleg',
+      text: '派工',
+      channelName: 'web',
+      roleId: 'pm',
+      owner: { sub: 'sub-guest', email: 'guest@example.com' },
+    });
+
+    // Every request this turn produced — the caller's and the delegate's — must be
+    // free of host tools. Checking only the last one would miss the sub-turn entirely.
+    const offered = fakeLlm().requests.flatMap((r: any) =>
+      (r.body.tools ?? []).map((t: any) => t.function.name),
+    );
+    expect(offered).toContain('delegate_to_role');
+    for (const denied of ['shell', 'dispatch_coding_task', 'list_project_files', 'read_project_file']) {
+      expect(offered).not.toContain(denied);
+    }
+  });
+});

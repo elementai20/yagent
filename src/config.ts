@@ -96,6 +96,16 @@ export const config = {
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean),
+  // WHO KEEPS THE HOST-REACHING TOOLS (shell, dispatch_coding_task, the PROJECTS_ROOT
+  // readers). A subset of AUTH_ALLOWED_EMAILS: signing in and being trusted with
+  // arbitrary code execution on this machine are two different statements, and until
+  // now there was only one place to make both. Unset is resolved in
+  // `src/capabilities.ts` — deliberately *not* here, because the default depends on
+  // how many people the allowlist has.
+  authOperatorEmails: (process.env.AUTH_OPERATOR_EMAILS ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
   // HMAC key for the access JWT and the transient OAuth state cookie. Required when
   // auth is on; the server refuses to start without it rather than inventing one,
   // because a per-boot random key silently logs everyone out on every restart.

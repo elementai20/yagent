@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { bus } from '../events.js';
 import { readContextState } from '../context/window.js';
 import { browseFiles, type FileRoot } from '../files/browse.js';
+import { describeOperators, isOperator } from '../capabilities.js';
 import { listSessionKeys, loadSession } from '../session.js';
 import { requestAbort, listAborting } from '../abort.js';
 import { readMemory } from '../memory/memory.js';
@@ -390,6 +391,14 @@ async function handleApi(
     const root = rootParam === 'workspace' || rootParam === 'projects' ? (rootParam as FileRoot) : undefined;
     if (rootParam && !root) {
       sendJson(res, 400, { error: 'root must be "workspace" or "projects"' });
+      return true;
+    }
+    // The picker is the one place `PROJECTS_ROOT` is reachable without going through
+    // a tool, so the operator check has to be repeated here — filtering the tools
+    // alone would still hand a guest the machine's directory tree, and the picker
+    // returns absolute paths precisely so they can be read afterwards.
+    if (root === 'projects' && !isOperator(owner)) {
+      sendJson(res, 403, { error: 'projects root is operator-only' });
       return true;
     }
     const entries = await browseFiles({
@@ -1045,6 +1054,10 @@ export function createWebChannel(registry: ToolRegistry): Channel {
       // Fail loudly on a half-configured gate, and say out loud when there isn't one.
       assertAuthConfig();
       console.log(describeAuthState());
+      // Who holds shell / the coding harness / PROJECTS_ROOT is now a separate answer
+      // from who may sign in, so it needs its own line — an operator roster that
+      // resolved to nobody looks identical at boot to one that resolved to you.
+      console.log(describeOperators());
       // On a PaaS (PORT injected) bind exactly; locally scan upward if busy.
       const port = await listenWithRetry(server, config.webPort, config.portFromPaaS ? 0 : 10);
       console.log(`[web] UI server on http://localhost:${port} (ws: /ws)`);
