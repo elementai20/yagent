@@ -20,6 +20,15 @@ import type { Task, TaskPatch, TaskStatus } from './types.js';
  */
 export const MAX_REJECTS = 3;
 
+/**
+ * Shortest rejection that can plausibly steer a redraft.
+ *
+ * Not about typing effort: the redraft prompt is built from this string, so a verdict
+ * with no content in it ("cancel", "no") produces a turn that has to guess, and the
+ * guess costs the same as a real attempt.
+ */
+export const MIN_REJECT_REASON = 6;
+
 /** What a human is being asked for. `null` means nothing is waiting on a person. */
 export type TaskGate = 'approval' | 'review' | 'failure' | 'feedback' | 'input';
 
@@ -80,8 +89,10 @@ export type FlowOutcome = { ok: true; patch: TaskPatch } | { ok: false; error: s
 export function describeRefusal(error: string): string {
   return (
     `Error: ${error}\n\n` +
-    `這是任務狀態機擋下來的，**不是你能繞過的東西**。不要開一張新任務、不要委派給別人改狀態、` +
+    `這是任務狀態機擋下來的，**不是你能繞過的東西**。不要開一張新任務、` +
     `也不要把產出寫成檔案當作替代 —— 狀態只有使用者能推動。\n` +
+    `也不要委派給別的成員去「改任務狀態」—— 沒有任何成員有那個能力，而他們會跑去打 eai-erp，` +
+    `那是完全無關的另一套系統。\n` +
     `停下來，在回覆裡告訴使用者：這張任務現在的狀態不允許這個動作，以及你想做什麼。`
   );
 }
@@ -259,6 +270,17 @@ export function applyAction(task: Task, action: TaskAction, payload: ActionPaylo
         // A bare "no" gives the redraft nothing to work from, so the next attempt is
         // a coin flip that costs another turn.
         return { ok: false, error: 'a rejection needs a reason — the redraft has nothing to work from without one' };
+      }
+      if (reason.length < MIN_REJECT_REASON) {
+        // Measured: a two-character 「取消」 was accepted, then replayed into every
+        // redraft, and the agent spent seven turns asking what it meant. Requiring *a*
+        // reason and requiring a *usable* one are different checks, and only the first
+        // one existed. A length floor is crude, but it catches the whole observed
+        // failure class — a word that names a verdict rather than a problem.
+        return {
+          ok: false,
+          error: `退回理由太短了（至少 ${MIN_REJECT_REASON} 個字）。「取消」「不行」這種只說了結論，沒說哪裡不對 —— 重擬的人只能再猜一次。寫清楚是哪一段、要改成什麼。`,
+        };
       }
       const count = task.rejectCount + 1;
       if (count >= MAX_REJECTS) {

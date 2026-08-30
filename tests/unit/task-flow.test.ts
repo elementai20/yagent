@@ -73,15 +73,28 @@ describe('task flow — guards', () => {
   it('requires a reason to reject, so the redraft has something to work from', () => {
     const pending = task({ status: 'pending_approval', spec: 'x' });
     expect(applyAction(pending, 'reject').ok).toBe(false);
-    expect(applyAction(pending, 'reject', { reason: '範圍太大' }).ok).toBe(true);
+    expect(applyAction(pending, 'reject', { reason: '範圍太大，只要今年的' }).ok).toBe(true);
+  });
+
+  it('refuses a verdict that is not a reason', () => {
+    // Measured: 「取消」 was accepted, then replayed verbatim into every redraft, and
+    // the agent spent seven turns asking what it meant. Requiring *a* reason and
+    // requiring a *usable* one are different checks; only the first one existed.
+    const pending = task({ status: 'pending_approval', spec: 'x' });
+    for (const verdict of ['取消', '不行', 'no']) {
+      const out = applyAction(pending, 'reject', { reason: verdict });
+      expect(out.ok).toBe(false);
+      expect(out.ok === false && out.error).toMatch(/太短/);
+    }
+    expect(applyAction(pending, 'reject', { reason: '族群設定錯了，這是給 BNI 的' }).ok).toBe(true);
   });
 
   it('sends a rejected task back to draft, counting the round', () => {
     const pending = task({ status: 'pending_approval', spec: 'x' });
-    const out = applyAction(pending, 'reject', { reason: '範圍太大' });
+    const out = applyAction(pending, 'reject', { reason: '範圍太大，只要今年的' });
     expect(out).toEqual({
       ok: true,
-      patch: { status: 'draft', rejectCount: 1, rejectReason: '範圍太大' },
+      patch: { status: 'draft', rejectCount: 1, rejectReason: '範圍太大，只要今年的' },
     });
   });
 
@@ -89,7 +102,7 @@ describe('task flow — guards', () => {
     // Each redraft is a metered turn; "reject → redraft → reject" is exactly the
     // shape that bills forever. At the cap the disagreement is about the request.
     const pending = task({ status: 'pending_approval', spec: 'x', rejectCount: MAX_REJECTS - 1 });
-    const out = applyAction(pending, 'reject', { reason: '還是不對' });
+    const out = applyAction(pending, 'reject', { reason: '還是不對，方向整個錯' });
     expect(out.ok).toBe(true);
     expect(out.ok === true && out.patch.status).toBe('failed');
     expect(out.ok === true && out.patch.error).toMatch(/退回/);
@@ -186,7 +199,11 @@ describe('a refused transition tells the agent to stop', () => {
     const text = describeRefusal('cannot submit_spec a task in "failed"');
     expect(text).toMatch(/不是你能繞過的/);
     expect(text).toMatch(/不要開一張新任務/);
-    expect(text).toMatch(/不要委派給別人改狀態/);
+    expect(text).toMatch(/不要委派給別的成員去「改任務狀態」/);
+    // Names the wrong system by name: the delegate that was asked to "change the task
+    // status" went off to eai-erp and reported back that the user should log into its
+    // admin panel. None of that was true.
+    expect(text).toMatch(/eai-erp/);
   });
 });
 

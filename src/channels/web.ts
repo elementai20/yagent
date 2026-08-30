@@ -831,6 +831,12 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
 }
 
 
+/** When this task was last sent back, so a redraft can tell repeats from the first try. */
+function lastRejectAt(task: Task): number | undefined {
+  const rejects = (task.log ?? []).filter((e) => e.action === 'reject');
+  return rejects.length ? rejects[rejects.length - 1].ts : undefined;
+}
+
 /**
  * Ask a role to turn a raw request into a spec a human can approve.
  *
@@ -842,10 +848,21 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
   // An answered question is not a redraft: replaying the old rejection reason on top
   // of a fresh answer is how the same stale 「取消」 came back seven times.
   const redraft = task.rejectCount > 0 && !answer;
+  // How many drafting turns have already run against this same rejection. Replaying an
+  // unchanged reason is how one two-word 「取消」 came back seven times, each turn
+  // producing another spec nobody asked for. Counting them lets the prompt say so.
+  const priorAttempts = (task.log ?? []).filter(
+    (e) => e.kind === 'turn:start' && e.detail === '擬稿' && e.ts > (lastRejectAt(task) ?? 0),
+  ).length;
   const text =
     (redraft
       ? `任務 ${task.id} 的架構被退回了（第 ${task.rejectCount} 次），重擬一版。\n\n` +
-        `## 退回理由（先回答這一點，不要重複同樣的做法）\n${task.rejectReason ?? '(未提供)'}\n\n`
+        `## 退回理由（先回答這一點，不要重複同樣的做法）\n${task.rejectReason ?? '(未提供)'}\n\n` +
+        (priorAttempts > 0
+          ? `⚠️ 這是針對**同一個退回理由**的第 ${priorAttempts + 1} 次重擬，理由一個字都沒有變。\n` +
+            `再擬一版新的 spec 幾乎不會改變結果。如果你看不出對方要什麼，用 \`ask_user\` 把問題正式交出去，` +
+            `不要再猜一版。\n\n`
+          : '')
       : `使用者提了一個新需求，幫他擬成可以送審的任務架構。\n\n`) +
     `# 任務 ${task.id}：${task.title}\n\n## 使用者原始需求（原話，不要改寫）\n${task.content}\n\n` +
     `先用 get_task 讀完整內容，擬好之後用 submit_task_spec 送審。` +

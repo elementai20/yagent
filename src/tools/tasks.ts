@@ -1,6 +1,12 @@
 /**
  * The agent's half of the task flow.
  *
+ * ⚠️ These act on **yagent's own task store**, which has nothing to do with eai-erp.
+ * Worth stating because a model that could not move a task tried delegating to another
+ * role to "change the task status", and that role went off to the ERP — a different
+ * system, over HTTP, which was down — and reported back that the user should log into
+ * the ERP admin. Nothing in that sentence was true.
+ *
  * There is deliberately **no approve / accept / reject tool here**. The agent submits
  * *into* a gate; only a human passes one, over REST. That asymmetry is the whole
  * point of the design — it is what makes an approval card meaningful rather than
@@ -42,7 +48,8 @@ function normalizeKind(kind?: string): 'report' | 'link' | 'file' | 'note' {
 export const createTaskTool: Tool = {
   name: 'create_task',
   description:
-    'Open a new task from what the user asked for. `content` is their request IN THEIR OWN WORDS — record it as given, do not tidy it up or expand it into a plan here; it is never overwritten afterwards and it is what every later step is checked against. Drafting the plan is the next step (submit_task_spec), and it needs a human to approve it before anything runs.',
+    'Open a NEW task from something the user asked for. `content` is their request IN THEIR OWN WORDS — record it as given, do not tidy it up or expand it into a plan here; it is never overwritten afterwards and it is what every later step is checked against. The task starts in the backlog and a human decides who does it. ' +
+    'NEVER call this to get around a task you are already working on being in a state you dislike — opening a duplicate does not move the original, it just leaves two. If an action was refused, stop and tell the user.',
   parameters: {
     type: 'object',
     properties: {
