@@ -18,6 +18,8 @@
  */
 
 import fs from 'fs/promises';
+import path from 'path';
+import { spawn } from 'child_process';
 import { config } from '../config.js';
 import { getCodingAgent, listCodingAgents } from './index.js';
 import { classifyFailure, type HarnessUnusable } from './failures.js';
@@ -37,21 +39,46 @@ export interface HarnessHealth {
 /** Long enough for a cold start, short enough that a hung harness doesn't hold the request. */
 const PROBE_TIMEOUT_MS = 45_000;
 
+/**
+ * A throwaway git repo to probe inside.
+ *
+ * Two things a probe directory has to be, both learned the hard way while building
+ * this. It must **exist** — a spawn whose cwd is missing fails with ENOENT, which is
+ * indistinguishable from a missing binary, and the first clean-environment run
+ * reported all four harnesses as uninstalled when the only thing missing was the
+ * folder. And it must be a **git repo** — `codex` refuses to run outside one
+ * ("Not inside a trusted directory"), so a plain empty folder makes a perfectly
+ * healthy harness show red.
+ *
+ * A false red on a health panel is worse than no panel: it sends someone to fix a
+ * thing that was never broken.
+ */
+async function probeDir(): Promise<string> {
+  const dir = path.join(config.workspaceDir, '.health');
+  await fs.mkdir(dir, { recursive: true });
+  try {
+    await fs.access(path.join(dir, '.git'));
+  } catch {
+    await new Promise<void>((resolve) => {
+      const child = spawn('git', ['init', '--quiet'], { cwd: dir, stdio: 'ignore' });
+      child.on('close', () => resolve());
+      child.on('error', () => resolve()); // no git — probe in a plain dir and let the harness say so
+    });
+  }
+  return dir;
+}
+
 export async function probeHarness(name: string): Promise<HarnessHealth> {
   const started = Date.now();
   const sessionKey = `health:${name}:${started}`;
   try {
-    // A spawn whose `cwd` does not exist fails with ENOENT — indistinguishable from a
-    // missing binary, and it would report every harness as uninstalled. Found while
-    // building this: the first clean-environment probe said all four were missing when
-    // the only thing missing was the directory.
-    await fs.mkdir(config.workspaceDir, { recursive: true });
+    const cwd = await probeDir();
     const agent = getCodingAgent(name);
     const run = agent.run(
       {
         // Deliberately a no-op: this measures reachability and credentials, not ability.
         prompt: 'Reply with exactly: OK. Do not use any tools and do not read or write files.',
-        cwd: config.workspaceDir,
+        cwd,
         sessionKey,
       },
       () => {},
