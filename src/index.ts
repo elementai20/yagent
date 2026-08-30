@@ -14,6 +14,7 @@ import { createDelegateRoleTool } from './tools/delegateRole.js';
 import { threadsTrendTool } from './tools/threadsTrend.js';
 import { taskTools } from './tools/tasks.js';
 import { listTaskOwners, recoverOrphanedTasks } from './tasks/recover.js';
+import { migrateToPerOwner } from './migrate.js';
 import { threadsHotTool } from './tools/threadsHot.js';
 import { quoteCatalogTool } from './tools/quoteCatalog.js';
 import { createQuoteTool } from './tools/createQuote.js';
@@ -40,7 +41,6 @@ import { createDiscordChannel } from './channels/discord.js';
 import { createWebChannel } from './channels/web.js';
 import { loadPlugins } from './plugins/loader.js';
 import { createAgent } from './agent.js';
-import { ensureDefaultRoom } from './rooms/store.js';
 import { runRoomMessage } from './rooms/orchestrator.js';
 import type { Channel } from './channels/types.js';
 
@@ -125,8 +125,14 @@ async function main() {
     registerChannel: (ch) => channels.push(ch),
   });
 
+  // Sessions/memory/context/rooms moved from flat to per-owner directories. Runs
+  // before anything reads them, and is a no-op once there is nothing flat left.
+  await migrateToPerOwner();
+
   // --- Rooms (multi-role meeting channels) ---
-  await ensureDefaultRoom();
+  // Not seeded here any more: rooms are per owner, so at boot there is nobody to seed
+  // for. `GET /api/rooms` seeds the caller's default room instead — the first time
+  // someone looks is their first boot.
   // Tasks the last process left running are orphans — see tasks/recover.ts.
   await recoverOrphanedTasks(await listTaskOwners());
 

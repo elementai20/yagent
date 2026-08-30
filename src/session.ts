@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { config } from './config.js';
+import { ownedDir, type Owner } from './owner.js';
 
 const locks = new Map<string, Promise<void>>();
 
@@ -27,21 +27,40 @@ export function normalizeSessionKey(sessionKey: string): string {
   return sessionKey.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-function sessionPath(sessionKey: string) {
-  return path.join(config.workspaceDir, '.sessions', `${normalizeSessionKey(sessionKey)}.json`);
+/**
+ * `.sessions/<ownerSub>/<key>.json`.
+ *
+ * The owner is a *directory*, never part of the key — which is what keeps the lossy
+ * `normalizeSessionKey` above off the isolation boundary. A key supplied by a client
+ * can be any string it likes; the worst it can do is name a file inside its own
+ * owner's directory. That is isolation by path rather than by check: a handler that
+ * forgets to compare owners still cannot read someone else's history.
+ */
+function sessionPath(sessionKey: string, owner: Owner) {
+  return ownedDir('.sessions', owner, `${normalizeSessionKey(sessionKey)}.json`);
 }
 
-export async function loadSession(sessionKey: string): Promise<unknown[]> {
+/** Every key this owner has a history file for. Naturally scoped — one readdir. */
+export async function listSessionKeys(owner: Owner): Promise<string[]> {
   try {
-    const raw = await fs.readFile(sessionPath(sessionKey), 'utf8');
+    const files = await fs.readdir(ownedDir('.sessions', owner));
+    return files.filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
+  } catch {
+    return [];
+  }
+}
+
+export async function loadSession(sessionKey: string, owner: Owner): Promise<unknown[]> {
+  try {
+    const raw = await fs.readFile(sessionPath(sessionKey, owner), 'utf8');
     return (JSON.parse(raw) as { messages: unknown[] }).messages ?? [];
   } catch {
     return [];
   }
 }
 
-export async function saveSession(sessionKey: string, messages: unknown[]) {
-  const p = sessionPath(sessionKey);
+export async function saveSession(sessionKey: string, messages: unknown[], owner: Owner) {
+  const p = sessionPath(sessionKey, owner);
   await fs.mkdir(path.dirname(p), { recursive: true });
   await fs.writeFile(p, JSON.stringify({ messages }, null, 2));
 }
@@ -52,6 +71,6 @@ export async function saveSession(sessionKey: string, messages: unknown[]) {
  * it) — otherwise they linger in the /api/sessions listing as orphans. Missing
  * file is not an error.
  */
-export async function deleteSession(sessionKey: string): Promise<void> {
-  await fs.rm(sessionPath(sessionKey), { force: true });
+export async function deleteSession(sessionKey: string, owner: Owner): Promise<void> {
+  await fs.rm(sessionPath(sessionKey, owner), { force: true });
 }

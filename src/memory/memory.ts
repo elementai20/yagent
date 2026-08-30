@@ -1,29 +1,30 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { config } from '../config.js';
+import { ownedDir, SOLO_OWNER, type Owner } from '../owner.js';
 import type { Tool } from '../tools/types.js';
 
-function memoryPath(sessionKey: string) {
+/** `.memory/<ownerSub>/<key>.md` — same reasoning as `sessionPath`. */
+function memoryPath(sessionKey: string, owner: Owner) {
   const safe = sessionKey.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return path.join(config.workspaceDir, '.memory', `${safe}.md`);
+  return ownedDir('.memory', owner, `${safe}.md`);
 }
 
-export async function readMemory(sessionKey: string): Promise<string> {
+export async function readMemory(sessionKey: string, owner: Owner): Promise<string> {
   try {
-    return await fs.readFile(memoryPath(sessionKey), 'utf8');
+    return await fs.readFile(memoryPath(sessionKey, owner), 'utf8');
   } catch {
     return '';
   }
 }
 
-async function writeMemory(sessionKey: string, content: string) {
-  const p = memoryPath(sessionKey);
+async function writeMemory(sessionKey: string, content: string, owner: Owner) {
+  const p = memoryPath(sessionKey, owner);
   await fs.mkdir(path.dirname(p), { recursive: true });
   await fs.writeFile(p, content);
 }
 
-export async function getMemoryContext(sessionKey: string): Promise<string> {
-  const mem = await readMemory(sessionKey);
+export async function getMemoryContext(sessionKey: string, owner: Owner): Promise<string> {
+  const mem = await readMemory(sessionKey, owner);
   return mem.trim() || 'No memory yet.';
 }
 
@@ -42,7 +43,7 @@ export const saveMemoryTool: Tool = {
   },
   async run(args, ctx) {
     const { content } = args as { content: string };
-    await writeMemory(ctx.sessionKey, content);
+    await writeMemory(ctx.sessionKey, content, ctx.owner ?? SOLO_OWNER);
     return 'Memory saved.';
   },
 };

@@ -7,7 +7,7 @@ import { config } from '../config.js';
 import { bus } from '../events.js';
 import { readContextState } from '../context/window.js';
 import { browseFiles, type FileRoot } from '../files/browse.js';
-import { loadSession } from '../session.js';
+import { listSessionKeys, loadSession } from '../session.js';
 import { requestAbort, listAborting } from '../abort.js';
 import { readMemory } from '../memory/memory.js';
 import { loadRoles, saveRole } from '../roles/loader.js';
@@ -17,7 +17,7 @@ import { probeAll } from '../coding-agent/health.js';
 import { listThreadsSources } from '../threads/index.js';
 import { loadBilling, readUsage, summarize, evaluateBudgets } from '../usage/index.js';
 import { readThreadsLog, countToday } from '../monitor/threadsLog.js';
-import { listRooms, loadRoom, createRoom, deleteRoom, addParticipant, removeParticipant } from '../rooms/store.js';
+import { listRooms, loadRoom, createRoom, deleteRoom, ensureDefaultRoom, addParticipant, removeParticipant } from '../rooms/store.js';
 import { listReports, loadReport } from '../geo/store.js';
 import { runGeoDiagnosis, GeoBudgetError } from '../geo/runner.js';
 import { isVoiceConfigured, transcribe } from '../voice.js';
@@ -85,15 +85,6 @@ const CONTENT_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
 };
-
-async function listSessionKeys(): Promise<string[]> {
-  try {
-    const files = await fs.readdir(path.join(config.workspaceDir, '.sessions'));
-    return files.filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
-  } catch {
-    return [];
-  }
-}
 
 async function handleApi(
   req: http.IncomingMessage,
@@ -293,14 +284,17 @@ async function handleApi(
   // Room channels: list/create rooms, read one room (with transcript), delete a
   // room, edit participants.
   if (pathname === '/api/rooms' && req.method === 'GET') {
-    sendJson(res, 200, { rooms: await listRooms() });
+    // Seeded here rather than at startup: with rooms per owner there is no single
+    // owner to seed for at boot, and the first time someone looks *is* their first boot.
+    await ensureDefaultRoom(owner);
+    sendJson(res, 200, { rooms: await listRooms(owner) });
     return true;
   }
   if (pathname === '/api/rooms' && req.method === 'POST') {
     try {
       const body = (await readBody(req)).toString('utf8');
       const { name } = (body ? JSON.parse(body) : {}) as { name?: string };
-      sendJson(res, 201, { room: await createRoom(name ?? '') });
+      sendJson(res, 201, { room: await createRoom(name ?? '', owner) });
     } catch (err) {
       sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
     }
@@ -313,8 +307,8 @@ async function handleApi(
       try {
         const body = (await readBody(req)).toString('utf8');
         const { add, remove } = (body ? JSON.parse(body) : {}) as { add?: string; remove?: string };
-        let room = add ? await addParticipant(roomId, add) : await loadRoom(roomId);
-        if (remove) room = await removeParticipant(roomId, remove);
+        let room = add ? await addParticipant(roomId, add, owner) : await loadRoom(roomId, owner);
+        if (remove) room = await removeParticipant(roomId, remove, owner);
         // null here means the room is gone, not that the edit was a no-op.
         if (room) sendJson(res, 200, { room });
         else sendJson(res, 404, { error: `unknown room "${roomId}"` });
@@ -324,13 +318,13 @@ async function handleApi(
       return true;
     }
     if (req.method === 'GET') {
-      const room = await loadRoom(roomId);
+      const room = await loadRoom(roomId, owner);
       if (room) sendJson(res, 200, { room });
       else sendJson(res, 404, { error: `unknown room "${roomId}"` });
       return true;
     }
     if (req.method === 'DELETE') {
-      const ok = await deleteRoom(roomId);
+      const ok = await deleteRoom(roomId, owner);
       if (ok) sendJson(res, 200, { ok: true, roomId });
       else sendJson(res, 404, { error: `unknown room "${roomId}"` });
       return true;
@@ -689,7 +683,7 @@ async function handleApi(
   }
 
   if (pathname === '/api/sessions') {
-    sendJson(res, 200, { sessions: await listSessionKeys() });
+    sendJson(res, 200, { sessions: await listSessionKeys(owner) });
     return true;
   }
 
@@ -698,13 +692,13 @@ async function handleApi(
   if (m) {
     const key = decodeURIComponent(m[1]);
     if (m[2] === '/memory') {
-      sendJson(res, 200, { sessionKey: key, memory: await readMemory(key) });
+      sendJson(res, 200, { sessionKey: key, memory: await readMemory(key, owner) });
     } else if (m[2] === '/context') {
       // The live number arrives over WS as context:update; this is the same reading
       // read back from disk, so a reload or a second tab isn't blank until the next turn.
-      sendJson(res, 200, { sessionKey: key, context: await readContextState(key) });
+      sendJson(res, 200, { sessionKey: key, context: await readContextState(key, owner) });
     } else {
-      sendJson(res, 200, { sessionKey: key, messages: await loadSession(key) });
+      sendJson(res, 200, { sessionKey: key, messages: await loadSession(key, owner) });
     }
     return true;
   }

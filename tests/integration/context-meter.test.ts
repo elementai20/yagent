@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { captureEvents, clearWorkspace, loadStack } from '../helpers/stack.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * The context meter: how full the window was on the last call.
@@ -70,7 +71,7 @@ describe('context meter', () => {
 
     await runTurn(new ToolRegistry(), { sessionKey: 'cm-3', text: 'go' });
 
-    const state = await readContextState('cm-3');
+    const state = await readContextState('cm-3', SOLO_OWNER);
     expect(state).toMatchObject({ sessionKey: 'cm-3', promptTokens: 777, model: 'test/model-a' });
   });
 });

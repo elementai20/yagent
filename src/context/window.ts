@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { ownedDir, type Owner } from '../owner.js';
 import { config } from '../config.js';
 import { normalizeSessionKey } from '../session.js';
 
@@ -41,20 +42,21 @@ export interface ContextState {
   updatedAt: number;
 }
 
-function contextPath(sessionKey: string) {
-  return path.join(config.workspaceDir, '.context', `${normalizeSessionKey(sessionKey)}.json`);
+/** `.context/<ownerSub>/<key>.json` — same reasoning as `sessionPath`. */
+function contextPath(sessionKey: string, owner: Owner) {
+  return ownedDir('.context', owner, `${normalizeSessionKey(sessionKey)}.json`);
 }
 
 /** Persist the latest reading (files-as-truth, so it survives a restart / page reload). */
-export async function saveContextState(state: ContextState): Promise<void> {
-  const p = contextPath(state.sessionKey);
+export async function saveContextState(state: ContextState, owner: Owner): Promise<void> {
+  const p = contextPath(state.sessionKey, owner);
   await fs.mkdir(path.dirname(p), { recursive: true });
   await fs.writeFile(p, JSON.stringify(state, null, 2));
 }
 
-export async function readContextState(sessionKey: string): Promise<ContextState | null> {
+export async function readContextState(sessionKey: string, owner: Owner): Promise<ContextState | null> {
   try {
-    return JSON.parse(await fs.readFile(contextPath(sessionKey), 'utf8')) as ContextState;
+    return JSON.parse(await fs.readFile(contextPath(sessionKey, owner), 'utf8')) as ContextState;
   } catch {
     return null;
   }

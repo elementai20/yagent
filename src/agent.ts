@@ -106,7 +106,7 @@ async function buildSystemPrompt(
   mode: 'act' | 'advise',
   owner: Owner,
 ): Promise<string> {
-  const memory = await getMemoryContext(sessionKey);
+  const memory = await getMemoryContext(sessionKey, owner);
 
   // Past-task feedback, scoped to this role and — when this turn is executing a task
   // (`task:<id>`) — to that task's kind. Narrowing by kind is what keeps a note about
@@ -260,7 +260,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     // Effective mode: per-turn override (like plan/edit mode) wins over the
     // role's default; default is 'act'.
     const mode: 'act' | 'advise' = actionMode ?? role.actionMode ?? 'act';
-    const history = (await loadSession(sessionKey)) as Message[];
+    const history = (await loadSession(sessionKey, owner)) as Message[];
     const systemPrompt = await buildSystemPrompt(sessionKey, role, mode, owner);
 
     const messages: Message[] = [
@@ -323,7 +323,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     // travels fine, but the *denominator* does not — a session whose last turn went
     // through the vision model (524288) would otherwise judge this turn against that
     // window instead of its own (204800), and decide not to compact when it should.
-    const previous = await readContextState(sessionKey);
+    const previous = await readContextState(sessionKey, owner);
     const carried = previous?.model === model ? previous : undefined;
     let contextWindow: number | undefined = carried?.contextWindow;
     let lastPromptTokens: number | undefined = carried?.promptTokens;
@@ -479,7 +479,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
               iteration: iteration + 1,
               updatedAt: Date.now(),
             };
-            await saveContextState(contextState);
+            await saveContextState(contextState, owner);
             bus.emitEvent({ type: 'context:update', ...contextState, ts: Date.now(), ...meta });
             lastPromptTokens = response.usage.inputTokens;
           }
@@ -623,7 +623,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
       // iteration of work. Both now leave the same inspectable transcript.
       if (persist) {
         try {
-          await saveSession(sessionKey, dropUnpairedToolCalls(messages.slice(1)));
+          await saveSession(sessionKey, dropUnpairedToolCalls(messages.slice(1)), owner);
         } catch (saveErr) {
           // A failed save must not mask the error that caused it.
           console.error('[loop] failed to persist session:', saveErr);

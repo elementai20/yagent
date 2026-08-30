@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { clearWorkspace, loadStack } from '../helpers/stack.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * What a turn leaves on disk, and what the next turn does with it.
@@ -25,7 +26,7 @@ describe('session persistence', () => {
 
     await runTurn(new ToolRegistry(), { sessionKey: 'p-1', text: '問題' });
 
-    const saved = (await loadSession('p-1')) as any[];
+    const saved = (await loadSession('p-1', SOLO_OWNER)) as any[];
     expect(saved.some((m) => m.role === 'system')).toBe(false);
     expect(saved[0]).toMatchObject({ role: 'user', content: '問題' });
     expect(saved.at(-1)).toMatchObject({ role: 'assistant', content: '回答' });
@@ -68,7 +69,7 @@ describe('session persistence', () => {
 
     await runTurn(registry, { sessionKey: 'p-3', text: 'go' });
 
-    const saved = (await loadSession('p-3')) as any[];
+    const saved = (await loadSession('p-3', SOLO_OWNER)) as any[];
     const callIds = saved.flatMap((m) => (m.role === 'assistant' ? (m.tool_calls ?? []).map((t: any) => t.id) : []));
     const resultIds = saved.filter((m) => m.role === 'tool').map((m) => m.tool_call_id);
     expect(callIds.sort()).toEqual(resultIds.sort());
@@ -94,7 +95,7 @@ describe('session persistence', () => {
     const out = await runTurn(registry, { sessionKey: 'p-4', text: 'go' });
 
     expect(out).toMatch(/^\[agent error\]/);
-    const saved = (await loadSession('p-4')) as any[];
+    const saved = (await loadSession('p-4', SOLO_OWNER)) as any[];
     expect(saved.some((m) => m.role === 'tool' && m.content === 'partial work')).toBe(true);
   });
 
@@ -105,8 +106,8 @@ describe('session persistence', () => {
     await runTurn(new ToolRegistry(), { sessionKey: 'p-a', text: 'to a' });
     await runTurn(new ToolRegistry(), { sessionKey: 'p-b', text: 'to b' });
 
-    const a = (await loadSession('p-a')) as any[];
-    const b = (await loadSession('p-b')) as any[];
+    const a = (await loadSession('p-a', SOLO_OWNER)) as any[];
+    const b = (await loadSession('p-b', SOLO_OWNER)) as any[];
     expect(a.map((m) => m.content)).toContain('to a');
     expect(a.map((m) => m.content)).not.toContain('to b');
     expect(b.map((m) => m.content)).toContain('to b');

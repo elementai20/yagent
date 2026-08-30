@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { captureEvents, clearWorkspace, loadStack } from '../helpers/stack.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * History compaction — the half of the context meter that acts.
@@ -137,7 +138,7 @@ describe('compactHistory', () => {
     for (let i = 0; i < 12; i++) {
       await runTurn(new ToolRegistry(), { sessionKey: 'cp-model', text: `第 ${i} 個問題` });
     }
-    expect((await readContextState('cp-model'))!.model).toBe('test/model-a');
+    expect((await readContextState('cp-model', SOLO_OWNER))!.model).toBe('test/model-a');
 
     // Same session, different model: the carried reading must be ignored, so the first
     // iteration has nothing to judge against and does not compact on stale numbers.
@@ -195,7 +196,7 @@ describe('the loop compacts when the window fills', () => {
       MAX_ITERATIONS: '4',
     });
     const { saveSession } = await import('../../src/session.js');
-    await saveSession('cp-loop', transcript(15));
+    await saveSession('cp-loop', transcript(15), SOLO_OWNER);
 
     const registry = new ToolRegistry();
     registry.register({
@@ -235,7 +236,7 @@ describe('the loop compacts when the window fills', () => {
   it('does not compact while the window is comfortable', async () => {
     const { runTurn, bus, ToolRegistry } = await loadStack({ MODEL_CONTEXT_TOKENS: '1000', COMPACT_AT_PCT: '0.7' });
     const { saveSession } = await import('../../src/session.js');
-    await saveSession('cp-loop-2', transcript(15));
+    await saveSession('cp-loop-2', transcript(15), SOLO_OWNER);
 
     const registry = new ToolRegistry();
     registry.register({

@@ -153,7 +153,7 @@ export async function runRoomMessage(
     // Now that rooms can be created and deleted, an unknown id means the room is
     // gone (or the client is stale) — routing the message into the default room
     // instead would drop it somewhere the user isn't looking.
-    const room = await loadRoom(roomId);
+    const room = await loadRoom(roomId, owner);
     if (!room) {
       console.warn(`[room] message for unknown room "${roomId}" — dropped`);
       return;
@@ -166,7 +166,7 @@ export async function runRoomMessage(
     const say = async (speaker: string, body: string, speakerName?: string) => {
       const ts = Date.now();
       room.transcript.push({ speaker, text: body, ts });
-      await saveRoom(room);
+      await saveRoom(room, owner);
       bus.emitEvent({
         type: 'room:message',
         roomId: room.id,
@@ -212,7 +212,7 @@ export async function runRoomMessage(
       const invited = speakers.filter((id) => !room.participants.includes(id));
       if (invited.length > 0) {
         room.participants.push(...invited);
-        await saveRoom(room);
+        await saveRoom(room, owner);
         bus.emitEvent({
           type: 'room:participants',
           roomId: room.id,

@@ -1,0 +1,120 @@
+import fs from 'fs/promises';
+import path from 'path';
+import { config } from './config.js';
+import { SOLO_OWNER, ownerSegment, type Owner } from './owner.js';
+
+/**
+ * One-time move of the conversation stores from flat to per-owner layout:
+ * `.sessions/<key>.json` → `.sessions/<ownerSub>/<key>.json`, and the same for
+ * `.memory`, `.context`, `.rooms`.
+ *
+ * Idempotent by construction: it only ever moves *files* sitting directly in a store
+ * directory, and the new layout puts everything one level down. A second run finds
+ * nothing to move.
+ *
+ * ## Who the old data belongs to
+ *
+ * This is the awkward part, and it is the whole reason `ownerSub` had to be recorded
+ * before a second person arrives: **the flat files have no owner written on them.**
+ * There is nothing in a `.sessions/*.json` that says whose conversation it was. So the
+ * target has to be inferred, and the inference has to be one that cannot silently pick
+ * the wrong person:
+ *
+ * 1. `MIGRATE_OWNER_SUB` if set — an explicit answer always wins.
+ * 2. Otherwise, if `.tasks/` holds exactly one owner directory other than `solo`, that
+ *    is the only human who has ever been signed in on this instance, so the untagged
+ *    data is theirs. (Tasks were born per-owner, which is what makes them usable as
+ *    the witness here.)
+ * 3. Otherwise `solo` — the owner every turn runs as while auth is off.
+ *
+ * Step 2 exists because step 3 alone is quietly wrong on exactly this machine: the
+ * tasks are under a real Google `sub`, so migrating the sessions to `solo` would mean
+ * signing in and finding an empty session list next to a full task list, with the
+ * history still on disk under a name nothing looks at.
+ *
+ * **Ambiguity is never resolved by guessing.** Two candidate subs means two people have
+ * used this instance and the flat pile is a mixture that cannot be split — it stays put
+ * and the operator is told, because moving it would attribute one person's conversations
+ * to the other.
+ */
+
+const STORES = ['.sessions', '.memory', '.context', '.rooms'] as const;
+
+/** Owner directories under `.tasks/`, which has been per-owner since it was written. */
+async function witnessedOwners(): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(path.join(config.workspaceDir, '.tasks'), { withFileTypes: true });
+    return entries.filter((e) => e.isDirectory() && e.name !== SOLO_OWNER.sub).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveMigrationOwner(): Promise<{ owner: Owner | null; why: string }> {
+  const explicit = process.env.MIGRATE_OWNER_SUB?.trim();
+  if (explicit) return { owner: { sub: explicit }, why: `MIGRATE_OWNER_SUB=${explicit}` };
+
+  const witnesses = await witnessedOwners();
+  if (witnesses.length === 1) {
+    return { owner: { sub: witnesses[0] }, why: `.tasks/ 只有一個登入過的擁有者 ${witnesses[0]}` };
+  }
+  if (witnesses.length > 1) {
+    return {
+      owner: null,
+      why: `.tasks/ 有 ${witnesses.length} 個擁有者（${witnesses.join(', ')}）—— 舊資料是混在一起的，猜任何一個都是把某個人的對話歸給另一個人`,
+    };
+  }
+  return { owner: SOLO_OWNER, why: '沒有任何登入過的擁有者，維持 solo' };
+}
+
+/** Files sitting directly in a store dir — i.e. the pre-per-owner layout. */
+async function flatFiles(store: string): Promise<string[]> {
+  try {
+    const entries = await fs.readdir(path.join(config.workspaceDir, store), { withFileTypes: true });
+    return entries.filter((e) => e.isFile()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+export async function migrateToPerOwner(): Promise<void> {
+  const pending: { store: string; files: string[] }[] = [];
+  for (const store of STORES) {
+    const files = await flatFiles(store);
+    if (files.length) pending.push({ store, files });
+  }
+  if (!pending.length) return;
+
+  const total = pending.reduce((n, p) => n + p.files.length, 0);
+  const { owner, why } = await resolveMigrationOwner();
+  if (!owner) {
+    console.warn(
+      `[migrate] ${total} 個舊格式檔案留在原地沒有搬 —— ${why}。\n` +
+        `[migrate] 設 MIGRATE_OWNER_SUB=<sub> 明確指定，或自己把檔案搬進 <store>/<sub>/。`,
+    );
+    return;
+  }
+
+  const sub = ownerSegment(owner);
+  for (const { store, files } of pending) {
+    const dest = path.join(config.workspaceDir, store, sub);
+    await fs.mkdir(dest, { recursive: true });
+    for (const name of files) {
+      const from = path.join(config.workspaceDir, store, name);
+      const to = path.join(dest, name);
+      // Never clobber: a file already in the per-owner directory is newer than the flat
+      // one by definition (the flat layout is not written any more), so the flat copy is
+      // the stale one and losing it silently would be the wrong direction.
+      try {
+        await fs.access(to);
+        console.warn(`[migrate] 跳過 ${store}/${name} —— ${sub}/ 底下已經有同名檔案`);
+        continue;
+      } catch {
+        /* not there — go ahead */
+      }
+      await fs.rename(from, to);
+    }
+    console.log(`[migrate] ${store}: ${files.length} 個檔案 → ${store}/${sub}/`);
+  }
+  console.log(`[migrate] 舊格式資料歸給 ${sub}（${why}）`);
+}
