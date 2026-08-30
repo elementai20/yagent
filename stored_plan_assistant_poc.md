@@ -219,8 +219,9 @@ backlog 是你寫下的三十件事，算進去徽章永遠是 30，然後你就
 
 ## 5. 記著但不擋 POC 的兩個風險
 
-1. **Zeabur FS 是 ephemeral，`.tasks/` 會在 redeploy 時消失。**
-   POC 在本機不影響。上線前必須解（掛 volume，或搬到 ERP 那台 Hetzner k3s）。
+1. ~~**Zeabur FS 是 ephemeral，`.tasks/` 會在 redeploy 時消失。**~~
+   **已解（2026-08-30，Yale 掛上 volume）。** 下面 §217 那句「掛 volume 跟上 DB 是兩件
+   獨立的事，而且掛 volume 要先做」仍然成立 —— 它只是不再是待辦，而是已經做了的前提。
 2. **PWA 的 service worker 強制 HTTPS。** 手機連 `http://192.168.x.x:3001` 註冊不了 SW，
    就沒有推播也沒有紅點。期 3 之前要準備一個 HTTPS 入口（Zeabur 或 tunnel）。
 

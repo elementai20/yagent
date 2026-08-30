@@ -165,9 +165,15 @@ silently share state.
 > allowlist has two — never to everybody). Non-operators sign in normally and never see those
 > tools, and `/api/files` drops the projects root for them too. `src/startupGuard.ts` now
 > refuses to boot on **two or more operators** with any of them on, not on two allowed
-> emails — so a second person no longer costs the operator their own tools. Still one machine
-> and one set of credentials: a guest cannot use those tools *at all*. See
-> `stored_design_multi_user.md` 期 2–4.
+> emails — so a second person no longer costs the operator their own tools.
+>
+> **`shell` is conditional, and that is the useful part**: `restrictedTools()` hands it back
+> when `SHELL_BACKEND` is not `host`, because the docker sandbox is keyed `<ownerSub>.<sessionKey>`,
+> mounts only that owner's workspace, drops all caps and receives **no environment** — verified
+> two-up against a real daemon (HANDOFF-2026-08-30-multiuser.md §5.1). So giving a second person
+> a shell needs a config change, not the undesigned per-user-credentials work. What a guest still
+> cannot have is `dispatch_coding_task` (spends the operator's subscription) and `PROJECTS_ROOT`
+> (the machine's disk) — those two have no per-person form. See `stored_design_multi_user.md` 期 2–4.
 
 ## Extension points
 
@@ -278,6 +284,35 @@ This repo doubles as **agent-os**: a trigger/orchestration layer that wraps a *s
      - **Dispatch entry point** `POST /api/dispatch` (`channels/web.ts`) `{roleId, text, sessionKey?, actionMode?}` → 202, turn runs in the background. Same capability the UI's WS `send` frame already had, exposed for callers that aren't holding a socket (a coding session handing a todo to Yale). **Behind the auth gate** as of `src/auth/` — `isPublicApiPath()` is an allowlist of the sign-in routes only, so this needs a Bearer token like everything else, and `/ws` was locked in the same change (locking one would have been theatre). ⚠️ Consequence for the WorkAdventure line: a map script runs in the *player's* browser, so `../HANDOFF.md` §6.1's `fetch('/api/dispatch')` now needs a token it has no way to obtain.
      - **The workflow**: Yale + Claude Code turn a `raw` todo into a `good` one by Q&A → dispatch to the `yale-agent` role → it delegates downward → deliverables land in the outcome list. Flow doc: `workflow/workflow-todolist.md`; yagent-side SOP: `skills/todo-workflow/SKILL.md` (not bound to `yale-agent` via `role.skills` on purpose — setting that field would *narrow* the avatar's skill list to just this one, so it's loaded on demand with `load_skill`).
    - **`smoke_check`** (`src/tools/smokeCheck.ts`) is how SA accepts a feature without reading code: it runs a whole checklist in one call (HTTP, or `mode:"page"` for rendered text) and reports status/body, with optional `expectStatus`/`expectContains` assertions. Its guard is an **allowlist** (`E2E_ALLOWED_ORIGINS`), the opposite of `browse`'s blocklist — acceptance targets are your own localhost/staging origins, exactly what browse blocks, so naming them keeps the opening narrow instead of reopening the private network.
+
+7. **Task flow** (`src/tasks/`, tools in `src/tools/tasks.ts`, SOP in `skills/task-flow/`) — a
+   request enters as 內容, passes through **gates**, and converges on an outcome. Selected by
+   `TASK_STORE` through the same factory pattern as the sandbox/harness registries (`local`
+   today; `erp` is deliberately absent — see `HANDOFF-2026-08-30-tasks.md` §2). The load-bearing
+   rule is structural, not prompted: **the agent can move a task *into* a gate but never
+   *through* one** — the passing tools simply do not exist in its registry, and pytest asserts
+   it. Two more decisions worth knowing before touching this: a turn that asks the user a
+   question is **not a failure** (it is a legitimate waiting state, and the first version
+   recording it as failure caused wrong retries), and `awaitsHuman` deliberately returns null
+   for backlog/manual so the badge **counts decisions, not work**. `src/tasks/turnlog.ts`
+   records stage history because a task that ran for minutes and shows only a result gives a
+   human no way to judge whether it did the right thing; `src/tasks/live.ts` holds the
+   in-memory half (`running` on disk only means somebody approved it — whether the process is
+   actually alive is a separate fact, and the disagreement between them is itself what the
+   monitor shows as `stale`).
+
+8. **Web Push** (`src/push/`) — VAPID subscriptions stored files-as-truth per owner, pruned on
+   FCM 410. Fires when a gate opens, so the person is told when it is their move. ⚠️ The send
+   path is verified (410 prunes, an invalid key is refused locally *without* pruning) but
+   **delivery to a real device has never been tested**; iOS is untouched and needs 16.4+ plus
+   "add to home screen".
+
+9. **Harness health & failure classification** (`src/coding-agent/health.ts`, `failures.ts`,
+   `unusable.ts`) — the reason a dispatch that "succeeded" can be a failure: `pi` exits 0 on a
+   400 or 401 and reports the failure only inside its stream as `stopReason: 'error'`, so
+   **dispatch failure cannot be read off the exit code**. `probeAll()` backs the UI's harness
+   panel; `unusable.ts` turns "this backend is not going to work" into a sentence a human can
+   act on rather than a stack trace.
 
 **Deferred (recorded, not built):** the workflow node-graph designer (the workflow cards). See `~/Documents/coding/ElementAI/agent-os/HANDOFF.md` (old tree) for the original design note.
 

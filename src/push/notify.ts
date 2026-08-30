@@ -39,4 +39,3 @@ export async function notifyGateOpened(task: Task, gate: TaskGate, owner: Owner)
   }
 }
 
-export { awaitsHuman };
