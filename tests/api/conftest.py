@@ -76,7 +76,16 @@ def backend_two_users(fake_llm):
     else to send it to.
     """
     yield from _boot_backend(
-        fake_llm, {**AUTH_ENV, "AUTH_ALLOWED_EMAILS": "yale@example.com,second@example.com"}
+        fake_llm,
+        {
+            **AUTH_ENV,
+            "AUTH_ALLOWED_EMAILS": "yale@example.com,second@example.com",
+            # The startup guard refuses to boot two people while anything still reaches
+            # the host. It caught this fixture the moment it landed, which is the point —
+            # so the two-user backend is the shape a two-user deploy is actually allowed
+            # to have today: no host shell, no PROJECTS_ROOT, no coding harness.
+            "ALLOW_CODING_AGENT": "false",
+        },
     )
 
 
