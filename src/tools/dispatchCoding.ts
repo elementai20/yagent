@@ -2,7 +2,6 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { config } from '../config.js';
 import { bus } from '../events.js';
-import { SOLO_OWNER } from '../owner.js';
 import { getCodingAgent } from '../coding-agent/index.js';
 import { classifyFailure, describeUnusable } from '../coding-agent/failures.js';
 import { knownUnusable, noteUnusable } from '../coding-agent/unusable.js';
@@ -82,14 +81,14 @@ export const dispatchCodingTool: Tool = {
     const known = knownUnusable(ctx.sessionKey, codingAgent.name);
     if (known) return describeUnusable(codingAgent.name, known);
 
-    const blocked = await budgetGate({ provider, keyId, roleId: ctx.roleId, ownerSub: (ctx.owner ?? SOLO_OWNER).sub });
+    const blocked = await budgetGate({ provider, keyId, roleId: ctx.roleId, ownerSub: ctx.owner.sub });
     if (blocked.length > 0) {
       const b = blocked[0];
       return `[budget] Coding-agent dispatch blocked: over the ${describeBudget(b)}. Raise it in billing.json.`;
     }
 
     const taskId = randomUUID();
-    const base = { sessionKey: ctx.sessionKey, channel: ctx.channel, ownerSub: (ctx.owner ?? SOLO_OWNER).sub };
+    const base = { sessionKey: ctx.sessionKey, channel: ctx.channel, ownerSub: ctx.owner.sub };
 
     bus.emitEvent({
       type: 'dispatch:start',
@@ -124,7 +123,7 @@ export const dispatchCodingTool: Tool = {
         ts: Date.now(),
         sessionKey: ctx.sessionKey,
         roleId: ctx.roleId,
-        ownerSub: (ctx.owner ?? SOLO_OWNER).sub,
+        ownerSub: ctx.owner.sub,
         source: 'coding-agent',
         provider,
         keyId,
@@ -138,7 +137,7 @@ export const dispatchCodingTool: Tool = {
 
     // A killed harness looks like a crash from here; say what actually happened so the loop
     // doesn't read it as a code failure and try again.
-    if (isAborting(ctx.sessionKey, ctx.owner ?? SOLO_OWNER)) {
+    if (isAborting(ctx.sessionKey, ctx.owner)) {
       return '[dispatch cancelled] The user stopped this session, so the coding agent was killed mid-run. Nothing further should be attempted.';
     }
 

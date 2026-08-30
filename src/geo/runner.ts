@@ -8,8 +8,8 @@ import { loadEngines, probe } from './engines.js';
 import { judge } from './judge.js';
 import { synthesize } from './synth.js';
 import { saveReport } from './store.js';
-import { SOLO_OWNER, type Owner } from '../owner.js';
-import { GEO_PROVIDER } from './meter.js';
+import { type Owner } from '../owner.js';
+import { GEO_PROVIDER, type GeoMeter } from './meter.js';
 import type {
   GeoEngineResult,
   GeoInput,
@@ -56,7 +56,7 @@ async function resolveInput(opts: RunGeoOptions, qset: QuestionSet): Promise<Geo
 
 /** Probe + judge every engine for one question (engines run concurrently). */
 async function runQuestion(
-  sessionKey: string,
+  meter: GeoMeter,
   input: GeoInput,
   question: GeoQuestion,
   engines: Awaited<ReturnType<typeof loadEngines>>,
@@ -66,9 +66,9 @@ async function runQuestion(
     engines.map(async (engine): Promise<GeoEngineResult> => {
       const cellBase = { engineId: engine.id, engineLabel: engine.label, mode: engine.mode, model: engine.model };
       try {
-        const p = await probe(sessionKey, engine, question.text);
+        const p = await probe(meter, engine, question.text);
         cost += p.costUSD;
-        const j = await judge(sessionKey, input, question, p.answer);
+        const j = await judge(meter, input, question, p.answer);
         cost += j.costUSD;
         return { ...cellBase, rawAnswer: p.answer.slice(0, 4000), verdict: j.verdict };
       } catch (err) {
@@ -115,7 +115,7 @@ function aggregate(results: GeoQuestionResult[]): Omit<GeoSummary, 'gaps' | 'one
  * ground-truth profile, aggregated + synthesized into a deliverable report.
  * A job (not a chat role) — invoked from the REST route or the dogfood script.
  */
-export async function runGeoDiagnosis(opts: RunGeoOptions = {}, owner: Owner = SOLO_OWNER): Promise<GeoReport> {
+export async function runGeoDiagnosis(opts: RunGeoOptions, owner: Owner): Promise<GeoReport> {
   const blocked = await budgetGate({ provider: GEO_PROVIDER, keyId: GEO_PROVIDER, ownerSub: owner.sub });
   if (blocked.length > 0) {
     const b = blocked[0];
@@ -127,6 +127,10 @@ export async function runGeoDiagnosis(opts: RunGeoOptions = {}, owner: Owner = S
 
   const id = `geo-${randomUUID().slice(0, 8)}`;
   const sessionKey = `geo:${id}`;
+  // Session key + owner travel together from here down. They used to part company at
+  // this line — `owner` went to budgetGate/saveReport, a bare `sessionKey` went to the
+  // probes — and every ledger entry the run wrote came out as `solo`.
+  const meter: GeoMeter = { sessionKey, ownerSub: owner.sub };
 
   return withSessionLock(sessionKey, async () => {
     const qset = await loadQuestionSet();
@@ -135,13 +139,13 @@ export async function runGeoDiagnosis(opts: RunGeoOptions = {}, owner: Owner = S
     let costUSD = 0;
     const results: GeoQuestionResult[] = [];
     for (const question of qset.questions) {
-      const { result, cost } = await runQuestion(sessionKey, input, question, engines);
+      const { result, cost } = await runQuestion(meter, input, question, engines);
       results.push(result);
       costUSD += cost;
     }
 
     const base = aggregate(results);
-    const synth = await synthesize(sessionKey, input, results);
+    const synth = await synthesize(meter, input, results);
     costUSD += synth.costUSD;
 
     const report: GeoReport = {

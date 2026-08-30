@@ -93,7 +93,8 @@ const SUMMARY_PROMPT = `你要把一段 agent 對話紀錄壓縮成摘要，讓�
  */
 export async function compactHistory(opts: {
   /** Whose spend this is — every one of these calls happens inside someone's turn. */
-  ownerSub?: string;
+  /** Who the spend belongs to. Required — every metered call must be attributable. */
+  ownerSub: string;
   messages: Message[];
   sessionKey: string;
   roleId?: string;

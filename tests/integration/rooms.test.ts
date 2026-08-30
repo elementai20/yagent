@@ -42,7 +42,7 @@ describe('room channels', () => {
       picks(), // round 3: nobody left to speak → stop
     );
 
-    await runRoomMessage(new ToolRegistry(), room.id, '想做 AI 工具的線下課');
+    await runRoomMessage(new ToolRegistry(), room.id, '想做 AI 工具的線下課', SOLO_OWNER);
 
     const after = await rooms.loadRoom(room.id, SOLO_OWNER);
     expect(after!.transcript.map((m) => m.speaker)).toEqual(['user', 'pm', 'cfo']);
@@ -65,7 +65,7 @@ describe('room channels', () => {
       picks(),
     );
 
-    await runRoomMessage(new ToolRegistry(), room.id, '這個要怎麼落地');
+    await runRoomMessage(new ToolRegistry(), room.id, '這個要怎麼落地', SOLO_OWNER);
 
     const after = await rooms.loadRoom(room.id, SOLO_OWNER);
     // Joined for real and persisted — not just allowed to speak once. deleteRoom walks
@@ -88,7 +88,7 @@ describe('room channels', () => {
     // The moderator asks for an outsider anyway; the pick is filtered, not obeyed.
     fakeLlm().enqueue(picks('pm', 'coo'), { text: 'PM 的看法。' }, picks());
 
-    await runRoomMessage(new ToolRegistry(), room.id, '這個要怎麼落地');
+    await runRoomMessage(new ToolRegistry(), room.id, '這個要怎麼落地', SOLO_OWNER);
 
     const after = await rooms.loadRoom(room.id, SOLO_OWNER);
     expect(after!.participants).toEqual(['pm']);
@@ -106,7 +106,7 @@ describe('room channels', () => {
     // second round would fail this test loudly rather than by an assertion.
     fakeLlm().enqueue(picks('pm'), { text: '講完了，@CFO 你接。' });
 
-    await runRoomMessage(new ToolRegistry(), room.id, '開始');
+    await runRoomMessage(new ToolRegistry(), room.id, '開始', SOLO_OWNER);
 
     const after = await rooms.loadRoom(room.id, SOLO_OWNER);
     // …and says so. A truncated discussion otherwise looks exactly like a finished one:
@@ -124,7 +124,7 @@ describe('room channels', () => {
 
     fakeLlm().enqueue(picks('pm'), { text: '我的看法。' }, { text: '這不是 JSON' });
 
-    await runRoomMessage(new ToolRegistry(), room.id, '開始');
+    await runRoomMessage(new ToolRegistry(), room.id, '開始', SOLO_OWNER);
 
     const after = await rooms.loadRoom(room.id, SOLO_OWNER);
     expect(after!.transcript.map((m) => m.speaker)).toEqual(['user', 'pm']);
@@ -140,7 +140,7 @@ describe('room channels', () => {
     // go silent on the user, so the first member speaks.
     fakeLlm().enqueue({ text: '完全不是 JSON' }, { text: 'PM 的看法。' }, picks());
 
-    await runRoomMessage(new ToolRegistry(), room.id, '開始');
+    await runRoomMessage(new ToolRegistry(), room.id, '開始', SOLO_OWNER);
 
     expect((await rooms.loadRoom(room.id, SOLO_OWNER))!.transcript.map((m) => m.speaker)).toEqual(['user', 'pm']);
   });
@@ -159,7 +159,7 @@ describe('room channels', () => {
 
     fakeLlm().enqueue(picks('pm', 'cfo'), { text: 'PM 的看法。' });
 
-    await runRoomMessage(new ToolRegistry(), room.id, '開始');
+    await runRoomMessage(new ToolRegistry(), room.id, '開始', SOLO_OWNER);
     off();
 
     const after = await rooms.loadRoom(room.id, SOLO_OWNER);

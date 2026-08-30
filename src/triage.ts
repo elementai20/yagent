@@ -101,7 +101,8 @@ reason 一律用繁體中文，不要用簡體字。`;
  */
 export async function triageTask(opts: {
   /** Whose spend this is — every one of these calls happens inside someone's turn. */
-  ownerSub?: string;
+  /** Who the spend belongs to. Required — every metered call must be attributable. */
+  ownerSub: string;
   sessionKey: string;
   text: string;
   roleName: string;

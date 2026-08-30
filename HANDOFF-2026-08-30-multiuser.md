@@ -71,13 +71,26 @@ key 現在**只在同一個 owner 內唯一** —— 每個人都有一個 `cli`
 3. **一個人的白名單是所有這些 bug 都看不見的設定。** pytest 每一個既有 fixture 都
    只放一個 email。新增的 `backend_two_users` 才是能看見問題的那個 —— 而它一上線就
    被啟動閘門擋下來，那也是對的。
-4. **第 1 課漏了一個地方，而且是同一個形狀。**（2026-08-30 晚補）`RunTurnOptions.owner`
+4. **第 1 課漏了兩個地方，而且都是同一個形狀。**（2026-08-30 晚補）`RunTurnOptions.owner`
    當時留成 `owner?: Owner` 配 `?? SOLO_OWNER`，三個 `runTurn` 呼叫點裡
    `delegate_to_role` 就是沒傳 —— 所以**每一個委派的子回合都以 solo 在跑**：
    子 session、記憶、context、工具工作區全部寫到別人的目錄，兩個人同時委派還共用同一個。
    tsc 全綠、168 個 vitest 全綠、47 個 pytest 全綠。
    最毒的一點：那個檔案自己會讀 `ctx.owner` 去發事件，所以 **UI 上的歸屬是對的**，
    只有落地的檔案不對。改成必填之後編譯器立刻把它指出來。
+5. **同一輪也漏了帳本，而帳本是唯一補不回來的那個。** `UsageEntry.ownerSub` 當時
+   留成選填（`BaseEvent.ownerSub` 改必填了，這個沒有），於是 `geo/meter.ts` 呼叫
+   `meterLlm` 時整個沒帶 —— **每一次 GEO 診斷的 probe / judge / synth 都記在 solo**。
+   而且比歸屬錯更糟：`budgetGate` 查的是那個人的累計、記進去的是 solo 的，所以
+   **他的 GEO 花費永遠不會累積到自己的額度上**，跑再多次都撞不到上限。
+   `runGeoDiagnosis` 明明拿著 `Owner`（budgetGate 和 saveReport 都用了），
+   只是往下傳給三個 helper 時只傳了 `sessionKey` 這個字串。
+   修法：讀寫兩種形狀拆開 —— `UsageEntry` 維持選填（它同時描述**磁碟上已經有的**
+   舊資料，那些行是真的沒有擁有者），新增 `NewUsageEntry = UsageEntry & { ownerSub: string }`
+   給 `recordUsage`/`appendUsage`；`MeterContext.ownerSub`、triage / compact / vision
+   的同名欄位全部改必填（那三個的真實呼叫端本來就有傳，是潛在洞）；
+   GEO 則把 `sessionKey` 換成 `GeoMeter { sessionKey, ownerSub }`，讓「傳了一個忘了另一個」
+   不可能發生。
 
 ---
 
@@ -195,8 +208,9 @@ AUTH_OPERATOR_EMAILS=yale918@gmail.com   # AUTH_ALLOWED_EMAILS 的子集
 `1abff84` 期 2a 工具工作區 → `cb17880` 期 2b+3b monitor/geo/帳本視野＋user 預算 →
 `fbfa289` 本文件
 
-**期 4（2026-08-30 晚）**：修 `delegate_to_role` 掉 owner ＋ 把 `owner` 從選填改成必填
-＋ `src/capabilities.ts` 能力按 operator ＋ 閘門改看 operator 人數。
+**期 4（2026-08-30 晚）**：`ab61901` 修 `delegate_to_role` 掉 owner ＋ `owner` 改必填 →
+`bf68ea7` 能力按 operator（`src/capabilities.ts`）＋ 閘門改看 operator 人數 →
+帳本那一輪：GEO 計費掉 owner、寫入端 `ownerSub` 改必填、清掉剩下的預設值。
 
 ---
 
@@ -208,6 +222,17 @@ AUTH_OPERATOR_EMAILS=yale918@gmail.com   # AUTH_ALLOWED_EMAILS 的子集
 並且**測試要跑在會出問題的那個設定上**。
 
 而期 4 補的那一課是這句話的下一層：**這條規則自己也會被漏掉。**
-第 1 課寫下來的當天，同一個檔案裡就還留著一個 `owner?:` 配 `?? SOLO_OWNER`，
-撐了整整一輪的「全綠」。所以把欄位設成必填不是收工的動作，是**要一路做到沒有任何
-一個預設值為止** —— 有一個活著，它就是那個沒有人會發現的洞。
+第 1 課寫下來的當天，`RunTurnOptions` 還留著一個 `owner?:` 配 `?? SOLO_OWNER`，
+`UsageEntry.ownerSub` 也還是選填 —— 兩個都撐過了整整一輪的「全綠」，
+而後者害每一次 GEO 診斷的花費都記錯人、還繞過了那個人的預算上限。
+
+所以把欄位設成必填不是收工的動作，是**要一路做到沒有任何一個預設值為止**。
+2026-08-30 晚做完的那一遍：`src/` 裡剩下的 `SOLO_OWNER` 全部是「這裡確實沒有登入者」
+的明講（CLI、Discord、dogfood 腳本、健康探測、遷移），沒有一個是預設值。
+下次改到這一塊，先跑：
+
+```bash
+grep -rn "?? SOLO_OWNER\|= SOLO_OWNER\|owner?:" src --include="*.ts"
+```
+
+有東西冒出來，先問它是不是又一個沒人會發現的洞。

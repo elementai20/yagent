@@ -1,6 +1,5 @@
 import { config } from '../config.js';
 import { getExecutor } from '../sandbox/index.js';
-import { SOLO_OWNER } from '../owner.js';
 import type { Tool } from './types.js';
 
 const MAX_OUTPUT = 8000; // chars returned to the model
@@ -32,7 +31,7 @@ export const shellTool: Tool = {
     // tool workspace — the same directory `write_file` writes to, so `ls` shows what the
     // model just wrote and nothing anyone else wrote.
     const result = await getExecutor().exec(
-      { ownerSub: (ctx.owner ?? SOLO_OWNER).sub, sessionKey: ctx.sessionKey, workspaceDir: ctx.workspaceDir },
+      { ownerSub: ctx.owner.sub, sessionKey: ctx.sessionKey, workspaceDir: ctx.workspaceDir },
       command,
       { timeoutMs },
     );

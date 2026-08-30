@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { ownedDir, SOLO_OWNER, type Owner } from '../owner.js';
+import { ownedDir, type Owner } from '../owner.js';
 import type { Tool } from '../tools/types.js';
 
 /** `.memory/<ownerSub>/<key>.md` — same reasoning as `sessionPath`. */
@@ -43,7 +43,7 @@ export const saveMemoryTool: Tool = {
   },
   async run(args, ctx) {
     const { content } = args as { content: string };
-    await writeMemory(ctx.sessionKey, content, ctx.owner ?? SOLO_OWNER);
+    await writeMemory(ctx.sessionKey, content, ctx.owner);
     return 'Memory saved.';
   },
 };

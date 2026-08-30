@@ -100,8 +100,7 @@ describe('vision — image in, string out', () => {
       mime: 'image/png',
       hint: '為什麼失敗',
       sessionKey: 'vis-1',
-      channelName: 'web',
-    });
+      channelName: 'web', ownerSub: 'solo' });
 
     expect(text).toBe('截圖：終端機顯示 build 失敗');
 
@@ -123,8 +122,7 @@ describe('vision — image in, string out', () => {
       image: Buffer.from('x'),
       mime: 'image/png',
       sessionKey: 'vis-2',
-      channelName: 'web',
-    });
+      channelName: 'web', ownerSub: 'solo' });
 
     const [entry] = await readLedger();
     expect(entry).toMatchObject({ model: 'test/model-vision', inputTokens: 719, upstream: 'DeepInfra' });
@@ -139,8 +137,7 @@ describe('vision — image in, string out', () => {
         image: Buffer.alloc(9 * 1024 * 1024),
         mime: 'image/png',
         sessionKey: 'vis-3',
-        channelName: 'web',
-      }),
+        channelName: 'web', ownerSub: 'solo' }),
     ).rejects.toThrow(/too large/i);
     expect(fakeLlm().requests).toHaveLength(0);
   });

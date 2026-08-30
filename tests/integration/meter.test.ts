@@ -39,8 +39,7 @@ describe('meterLlm', () => {
       sessionKey: 'm-1',
       model: 'test/model-a',
       channelName: 'web',
-      roleId: 'pm',
-    });
+      roleId: 'pm', ownerSub: 'solo' });
 
     const [entry] = await readLedger();
     expect(entry).toMatchObject({
@@ -64,7 +63,7 @@ describe('meterLlm', () => {
     fakeLlm().enqueue({ kind: 'raw', body: { choices: [{ index: 0, message: { role: 'assistant', content: 'x' }, finish_reason: 'stop' }] } });
 
     const res = await oneResponse(llm);
-    const cost = await meterLlm(res, { sessionKey: 'm-2', model: 'test/model-a', channelName: 'web' });
+    const cost = await meterLlm(res, { sessionKey: 'm-2', model: 'test/model-a', channelName: 'web', ownerSub: 'solo' });
 
     expect(cost).toBe(0);
     expect(await readLedger()).toHaveLength(0);
@@ -75,7 +74,7 @@ describe('meterLlm', () => {
     const { meterLlm } = await import('../../src/usage/meter.js');
     fakeLlm().enqueue({ text: 'x' });
 
-    await meterLlm(await oneResponse(llm), { sessionKey: 'm-3', model: 'test/model-a', channelName: 'web' });
+    await meterLlm(await oneResponse(llm), { sessionKey: 'm-3', model: 'test/model-a', channelName: 'web', ownerSub: 'solo' });
 
     expect((await readLedger())[0].roleId).toBeUndefined();
   });
@@ -105,7 +104,7 @@ describe('GEO metering, now on the shared helper', () => {
       upstream: 'CoreWeave',
     });
 
-    const cost = await meterCompletion('geo:run-1', 'test/model-a', await oneResponse(llm));
+    const cost = await meterCompletion({ sessionKey: 'geo:run-1', ownerSub: 'solo' }, 'test/model-a', await oneResponse(llm));
 
     const [entry] = await readLedger();
     expect(entry).toMatchObject({
@@ -118,6 +117,22 @@ describe('GEO metering, now on the shared helper', () => {
     expect(cost).toBe(entry.costUSD);
   });
 
+  it('attributes the run to whoever asked for it, not to solo', async () => {
+    // The bug this pins: `runGeoDiagnosis` took an `Owner`, used it for budgetGate and
+    // saveReport, then handed the three helpers a bare `sessionKey` — so every probe,
+    // judge and synth entry said `solo`. Worse than mis-attribution: the gate checked
+    // the caller's own total while the spend accrued elsewhere, so a user's GEO runs
+    // never counted against their own cap. `GeoMeter` bundles the two values so a
+    // caller cannot supply one and forget the other.
+    const { llm } = await loadStack();
+    const { meterCompletion } = await import('../../src/geo/meter.js');
+    fakeLlm().enqueue({ text: 'x', usage: { prompt_tokens: 10, completion_tokens: 2 } });
+
+    await meterCompletion({ sessionKey: 'geo:run-3', ownerSub: 'user-a' }, 'test/model-a', await oneResponse(llm));
+
+    expect((await readLedger())[0].ownerSub).toBe('user-a');
+  });
+
   it('prefers the gateway-reported cost, which the hand-rolled version ignored', async () => {
     const { llm } = await loadStack();
     const { meterCompletion } = await import('../../src/geo/meter.js');
@@ -126,7 +141,7 @@ describe('GEO metering, now on the shared helper', () => {
       usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, cost: 0.000042 },
     });
 
-    const cost = await meterCompletion('geo:run-2', 'test/model-a', await oneResponse(llm));
+    const cost = await meterCompletion({ sessionKey: 'geo:run-2', ownerSub: 'solo' }, 'test/model-a', await oneResponse(llm));
 
     // The table would have said $3.00 (fixtures/billing.json: $1/M in, $2/M out).
     expect(cost).toBeCloseTo(0.000042, 9);

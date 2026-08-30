@@ -10,11 +10,18 @@ export interface UsageEntry {
   /**
    * Who this spend belongs to (`Owner.sub`).
    *
-   * Optional only because the ledger is append-only jsonl and entries written before
-   * ownership was recorded genuinely have no owner — absent means "unattributable",
-   * which is the truth, not a default. Always written from here on: this is the one
-   * field that cannot be backfilled, because after the fact there is no way to tell
-   * whose 9,480 tokens those were.
+   * Optional **on this type only because this type also describes what is already on
+   * disk**: the ledger is append-only jsonl, and lines written before ownership was
+   * recorded genuinely have no owner. Absent means "unattributable", which is the
+   * truth about those lines, not a default.
+   *
+   * New entries are a different contract — see {@link NewUsageEntry}, which
+   * `recordUsage`/`appendUsage` take. Leaving *writes* optional is what let
+   * `geo/meter.ts` omit it: every GEO probe, judge and synth call landed in the
+   * ledger as `solo`, and because `budgetGate` checks the caller's own total while
+   * the entry accrued to somebody else, a user's GEO spend never counted against
+   * their own cap. tsc was green — the field was optional, so there was nothing to
+   * complain about.
    */
   ownerSub?: string;
   /** Where the spend came from. */
@@ -59,6 +66,18 @@ export interface KeyAccount {
   /** Env var holding the credential (so the UI can show "configured?"). */
   env?: string;
 }
+
+/**
+ * What a **new** ledger entry must carry.
+ *
+ * The read shape and the write shape are genuinely different here: reading has to
+ * tolerate historical lines with no owner, writing must never produce another one.
+ * Splitting them is what turns "somebody forgot" into a compile error, and it is the
+ * same move as making `RunTurnOptions.owner` required rather than defaulted — the
+ * ledger is the one place where the mistake cannot be repaired afterwards, because
+ * after the fact there is no way to tell whose 9,480 tokens those were.
+ */
+export type NewUsageEntry = UsageEntry & { ownerSub: string };
 
 export interface Budget {
   id: string;

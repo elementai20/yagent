@@ -5,11 +5,14 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { runGeoDiagnosis } from './runner.js';
+import { SOLO_OWNER } from '../owner.js';
 import { renderMarkdown } from './markdown.js';
 
 async function main() {
   console.log('[geo] 對 ElementAI 跑診斷中(固定題組 × 各 AI,約數十秒)…');
-  const report = await runGeoDiagnosis({ company: 'ElementAI' });
+  // A local script run from a terminal — the solo owner is a fact about how this is
+  // invoked, stated here rather than defaulted inside runGeoDiagnosis.
+  const report = await runGeoDiagnosis({ company: 'ElementAI' }, SOLO_OWNER);
 
   const dateStr = new Date().toISOString().slice(0, 10);
   const md = renderMarkdown(report, dateStr);

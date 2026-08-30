@@ -41,7 +41,8 @@ export function isVisionConfigured(): boolean {
  */
 export async function describeImage(opts: {
   /** Whose spend this is — every one of these calls happens inside someone's turn. */
-  ownerSub?: string;
+  /** Who the spend belongs to. Required — every metered call must be attributable. */
+  ownerSub: string;
   image: Buffer;
   mime: string;
   /** What the user actually wants from the image, if they said. Sharpens the transcription. */

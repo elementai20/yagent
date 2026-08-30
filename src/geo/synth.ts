@@ -1,6 +1,6 @@
 import { config } from '../config.js';
 import { complete } from '../llm.js';
-import { meterCompletion } from './meter.js';
+import { meterCompletion, type GeoMeter } from './meter.js';
 import type { GeoInput, GeoQuestionResult } from './types.js';
 
 /** Compact one run's verdicts into a few lines the synthesizer can reason over. */
@@ -34,7 +34,7 @@ export interface SynthResult {
 /** One metered call that turns the raw verdicts into the report's gaps +
  *  headline action. Falls back to a safe empty synthesis on parse failure. */
 export async function synthesize(
-  sessionKey: string,
+  meter: GeoMeter,
   input: GeoInput,
   results: GeoQuestionResult[],
 ): Promise<SynthResult> {
@@ -52,7 +52,7 @@ export async function synthesize(
     [],
     model,
   );
-  const costUSD = await meterCompletion(sessionKey, model, res);
+  const costUSD = await meterCompletion(meter, model, res);
 
   const raw = res.message.content ?? '';
   try {

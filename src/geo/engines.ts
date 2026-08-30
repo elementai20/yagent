@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../config.js';
 import { complete } from '../llm.js';
-import { meterCompletion } from './meter.js';
+import { meterCompletion, type GeoMeter } from './meter.js';
 import type { GeoEngine } from './types.js';
 
 /** Load the probing-engine roster (files-as-truth, editable). */
@@ -30,7 +30,7 @@ export interface ProbeResult {
  * model answers from training memory, an `open` model (e.g. Perplexity Sonar)
  * does live web retrieval — both are valid GEO signals.
  */
-export async function probe(sessionKey: string, engine: GeoEngine, question: string): Promise<ProbeResult> {
+export async function probe(meter: GeoMeter, engine: GeoEngine, question: string): Promise<ProbeResult> {
   const res = await complete(
     [
       { role: 'system', content: PROBE_SYSTEM },
@@ -39,7 +39,7 @@ export async function probe(sessionKey: string, engine: GeoEngine, question: str
     [],
     engine.model,
   );
-  const costUSD = await meterCompletion(sessionKey, engine.model, res);
+  const costUSD = await meterCompletion(meter, engine.model, res);
   const answer = res.message.content?.trim() ?? '';
   return { answer, costUSD };
 }

@@ -37,8 +37,14 @@ export interface MeterContext {
   channelName: string;
   /** The role this spend is attributed to, when the call belongs to one. */
   roleId?: string;
-  /** Who the spend belongs to. Every caller has it — the loop threads `Owner` already. */
-  ownerSub?: string;
+  /**
+   * Who the spend belongs to.
+   *
+   * Required. It was optional with the comment "every caller has it" — and
+   * `geo/meter.ts` did not, so every GEO run's entries were attributed to `solo`.
+   * A claim about all callers belongs in the type, where it is checked.
+   */
+  ownerSub: string;
   /** Defaults to `'llm'`; a coding-harness dispatch passes its own. */
   source?: UsageEntry['source'];
 }

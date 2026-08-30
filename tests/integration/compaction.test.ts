@@ -44,6 +44,7 @@ describe('compactHistory', () => {
       messages: [{ role: 'system', content: 'sys' } as any, ...(transcript(2) as any)],
       sessionKey: 'cp-1',
       channelName: 'test',
+      ownerSub: 'solo',
     });
 
     expect(outcome.messages).toBeNull();
@@ -57,7 +58,7 @@ describe('compactHistory', () => {
     fakeLlm().enqueue({ text: '摘要：使用者要把 A 改成 B，已經讀過 20 個檔案。' });
 
     const messages = [{ role: 'system', content: 'sys' } as any, ...(transcript(15) as any)];
-    const outcome = await compactHistory({ messages, sessionKey: 'cp-2', channelName: 'test' });
+    const outcome = await compactHistory({ messages, sessionKey: 'cp-2', channelName: 'test', ownerSub: 'solo' });
 
     expect(outcome.messages).not.toBeNull();
     expect(outcome.removed).toBeGreaterThan(0);
@@ -72,7 +73,7 @@ describe('compactHistory', () => {
     fakeLlm().enqueue({ text: '摘要' });
 
     const messages = [{ role: 'system', content: 'sys' } as any, ...(transcript(15) as any)];
-    const outcome = await compactHistory({ messages, sessionKey: 'cp-3', channelName: 'test' });
+    const outcome = await compactHistory({ messages, sessionKey: 'cp-3', channelName: 'test', ownerSub: 'solo' });
 
     // Walk the kept tail: a tool message may only follow an assistant that called it.
     const kept = outcome.messages!.slice(2) as Msg[];
@@ -160,6 +161,7 @@ describe('compactHistory', () => {
       messages: [{ role: 'system', content: 'sys' } as any, ...(transcript(15) as any)],
       sessionKey: 'cp-4',
       channelName: 'test',
+      ownerSub: 'solo',
     });
 
     expect(outcome.messages).toBeNull();
@@ -175,6 +177,7 @@ describe('compactHistory', () => {
       messages: [{ role: 'system', content: 'sys' } as any, ...(transcript(15) as any)],
       sessionKey: 'cp-5',
       channelName: 'test',
+      ownerSub: 'solo',
     });
 
     const ledger = await readUsage(0);

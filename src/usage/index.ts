@@ -1,8 +1,7 @@
 import { bus } from '../events.js';
-import { SOLO_OWNER } from '../owner.js';
 import { loadBilling } from './billing.js';
 import { appendUsage, readUsage } from './ledger.js';
-import type { Budget, BudgetStatus, UsageEntry } from './types.js';
+import type { Budget, BudgetStatus, NewUsageEntry, UsageEntry } from './types.js';
 
 export type { UsageEntry, Budget, BudgetStatus, KeyAccount, BillingConfig } from './types.js';
 export { loadBilling, computeLlmCost } from './billing.js';
@@ -78,7 +77,7 @@ export async function budgetGate(e: {
 }
 
 /** Record a spend: append to ledger, emit cost:update, alert on any breach. */
-export async function recordUsage(entry: UsageEntry, meta: { channel: string }): Promise<void> {
+export async function recordUsage(entry: NewUsageEntry, meta: { channel: string }): Promise<void> {
   await appendUsage(entry);
   bus.emitEvent({
     type: 'cost:update',
@@ -86,7 +85,7 @@ export async function recordUsage(entry: UsageEntry, meta: { channel: string }):
     sessionKey: entry.sessionKey,
     channel: meta.channel,
     roleId: entry.roleId,
-    ownerSub: entry.ownerSub ?? SOLO_OWNER.sub,
+    ownerSub: entry.ownerSub,
     ts: Date.now(),
   });
 
@@ -104,7 +103,7 @@ export async function recordUsage(entry: UsageEntry, meta: { channel: string }):
         sessionKey: entry.sessionKey,
         channel: meta.channel,
         roleId: entry.roleId,
-        ownerSub: entry.ownerSub ?? SOLO_OWNER.sub,
+        ownerSub: entry.ownerSub,
         ts: Date.now(),
       });
     }

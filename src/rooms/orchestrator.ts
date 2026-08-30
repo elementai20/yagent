@@ -5,7 +5,7 @@ import { withSessionLock } from '../session.js';
 import { isAborting, clearAbort } from '../abort.js';
 import { bus } from '../events.js';
 import { meterLlm } from '../usage/meter.js';
-import { SOLO_OWNER, type Owner } from '../owner.js';
+import { type Owner } from '../owner.js';
 import { config } from '../config.js';
 import type { ToolRegistry } from '../tools/types.js';
 import type { Role } from '../roles/types.js';
@@ -147,7 +147,7 @@ export async function runRoomMessage(
   registry: ToolRegistry,
   roomId: string,
   text: string,
-  owner: Owner = SOLO_OWNER,
+  owner: Owner,
 ): Promise<void> {
   await withSessionLock(`room:${roomId}`, async () => {
     // Now that rooms can be created and deleted, an unknown id means the room is

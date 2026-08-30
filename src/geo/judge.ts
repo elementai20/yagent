@@ -1,6 +1,6 @@
 import { config } from '../config.js';
 import { complete } from '../llm.js';
-import { meterCompletion } from './meter.js';
+import { meterCompletion, type GeoMeter } from './meter.js';
 import type { GeoInput, GeoQuestion, GeoVerdict } from './types.js';
 
 /** Judge model: cheap, JSON-only. Defaults to the orchestrator model. */
@@ -26,7 +26,7 @@ export interface JudgeResult {
  *  cheap metered `complete()` call with JSON output, safe fallback on parse
  *  failure so a bad judge response never sinks the whole report. */
 export async function judge(
-  sessionKey: string,
+  meter: GeoMeter,
   input: GeoInput,
   question: GeoQuestion,
   answer: string,
@@ -48,7 +48,7 @@ export async function judge(
     [],
     judgeModel(),
   );
-  const costUSD = await meterCompletion(sessionKey, judgeModel(), res);
+  const costUSD = await meterCompletion(meter, judgeModel(), res);
 
   const raw = res.message.content ?? '';
   try {

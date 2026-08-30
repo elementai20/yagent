@@ -16,13 +16,12 @@
 import { getTaskStore } from '../tasks/index.js';
 import { act, emitTaskUpdate } from '../tasks/service.js';
 import { awaitsHuman, describeRefusal, GATE_LABEL, MAX_REJECTS } from '../tasks/flow.js';
-import { SOLO_OWNER } from '../owner.js';
 import type { Owner } from '../owner.js';
 import type { Task } from '../tasks/types.js';
 import type { Tool, ToolContext } from './types.js';
 
 function ownerOf(ctx: ToolContext): Owner {
-  return ctx.owner ?? SOLO_OWNER;
+  return ctx.owner;
 }
 
 function line(t: Task): string {
