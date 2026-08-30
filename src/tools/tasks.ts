@@ -9,7 +9,7 @@
 
 import { getTaskStore } from '../tasks/index.js';
 import { act, emitTaskUpdate } from '../tasks/service.js';
-import { awaitsHuman, GATE_LABEL, MAX_REJECTS } from '../tasks/flow.js';
+import { awaitsHuman, describeRefusal, GATE_LABEL, MAX_REJECTS } from '../tasks/flow.js';
 import { SOLO_OWNER } from '../tasks/owner.js';
 import type { Owner, Task } from '../tasks/types.js';
 import type { Tool, ToolContext } from './types.js';
@@ -86,7 +86,7 @@ export const submitTaskSpecTool: Tool = {
   async run(args, ctx) {
     const { taskId, spec, title, tag } = args as { taskId: string; spec: string; title?: string; tag?: string };
     const r = await act(taskId, 'submit_spec', { spec, title, tag }, ownerOf(ctx), ctx.channel);
-    if (!r.ok) return `Error: ${r.error}`;
+    if (!r.ok) return describeRefusal(r.error!);
     return `[${taskId}] 已送審，等人核准後才會執行。停在這裡，不要自己往下做。`;
   },
 };
@@ -140,7 +140,27 @@ export const submitForReviewTool: Tool = {
       return `Error: 任務 ${taskId} 還沒有任何成果，先用 add_task_result 記錄再送審。`;
     }
     const r = await act(taskId, 'submit_result', {}, owner, ctx.channel);
-    return r.ok ? `[${taskId}] 成果已送出，等人確認。` : `Error: ${r.error}`;
+    return r.ok ? `[${taskId}] 成果已送出，等人確認。` : describeRefusal(r.error!);
+  },
+};
+
+export const askUserTool: Tool = {
+  name: 'ask_user',
+  description:
+    'Stop and ask the user something you cannot proceed without. Use it when the request is genuinely ambiguous and guessing would waste a whole execution — NOT to check work you could just do. Asking is a legitimate way to end a turn: the task moves to 「等你回答」 and resumes from the same phase once they reply. Do not ask and then carry on guessing in the same reply; ask one clear question (or a short numbered list) and stop.',
+  parameters: {
+    type: 'object',
+    properties: {
+      taskId: { type: 'string' },
+      question: { type: 'string', description: 'What you need to know, and why it changes what you would do.' },
+    },
+    required: ['taskId', 'question'],
+  },
+  async run(args, ctx) {
+    const { taskId, question } = args as { taskId: string; question: string };
+    const r = await act(taskId, 'ask_user', { question }, ownerOf(ctx), ctx.channel);
+    if (!r.ok) return describeRefusal(r.error!);
+    return `[${taskId}] 已經把問題交給使用者，任務停在「等你回答」。這一回合到此為止，不要繼續猜。`;
   },
 };
 
@@ -210,6 +230,7 @@ export const getTaskTool: Tool = {
 
 export const taskTools: Tool[] = [
   createTaskTool,
+  askUserTool,
   submitTaskSpecTool,
   addTaskResultTool,
   submitForReviewTool,

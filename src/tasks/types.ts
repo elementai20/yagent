@@ -42,6 +42,14 @@ export type TaskStatus =
   | 'backlog'
   /** A person is doing this one themselves — the human's `running`. */
   | 'manual'
+  /**
+   * The agent asked something and cannot sensibly continue without an answer.
+   *
+   * Not a failure, which is what it used to be judged as: a turn that ends with a
+   * good question instead of a spec is doing the right thing, and marking it failed
+   * put the task in a state the agent then spent six turns fighting.
+   */
+  | 'awaiting_input'
   | 'draft'
   | 'pending_approval'
   | 'running'
@@ -77,6 +85,10 @@ export interface Task {
   rejectCount: number;
   /** Why it was sent back, so the redraft has something to work from. */
   rejectReason?: string;
+  /** What the agent asked. Set in `awaiting_input`. */
+  question?: string;
+  /** Which phase it asked from, so answering resumes there rather than guessing. */
+  questionFrom?: 'draft' | 'running';
   /** Why execution failed. Set only in `failed`. */
   error?: string;
   ownerSub: string;
@@ -123,7 +135,19 @@ export type NewTask = Pick<Task, 'title' | 'content'> &
 export type TaskPatch = Partial<
   Pick<
     Task,
-    'title' | 'status' | 'spec' | 'feedback' | 'roleId' | 'sessionKey' | 'rejectCount' | 'rejectReason' | 'error' | 'todoId' | 'tag'
+    | 'title'
+    | 'status'
+    | 'spec'
+    | 'feedback'
+    | 'roleId'
+    | 'sessionKey'
+    | 'rejectCount'
+    | 'rejectReason'
+    | 'question'
+    | 'questionFrom'
+    | 'error'
+    | 'todoId'
+    | 'tag'
   >
 >;
 

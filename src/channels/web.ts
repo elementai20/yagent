@@ -570,6 +570,7 @@ async function handleApi(
       let body: {
         reason?: string;
         feedback?: string;
+        answer?: string;
         roleId?: string;
         results?: { id: string; title?: string; body?: string; url?: string }[];
       };
@@ -620,6 +621,7 @@ async function handleApi(
         feedback: 'give_feedback',
         retry: 'retry',
         route: body.roleId ? 'route_to_agent' : 'route_to_manual',
+        answer: 'answer',
         complete: 'complete_manual',
         drop: 'drop',
       }[action] as TaskAction | undefined;
@@ -635,7 +637,15 @@ async function handleApi(
         return true;
       }
 
-      const out = await act(taskId, flowAction, { reason: body.reason, feedback: body.feedback, roleId: body.roleId }, owner, 'web');
+      // The phase the answer resumes into, read before the transition clears it.
+      const resumeInto = flowAction === 'answer' ? (await store.get(taskId, owner))?.questionFrom : undefined;
+      const out = await act(
+        taskId,
+        flowAction,
+        { reason: body.reason, feedback: body.feedback, answer: body.answer, roleId: body.roleId },
+        owner,
+        'web',
+      );
       if (!out.ok || !out.task) {
         // A guard rejection is the client's fault (a stale card, a double tap), not a
         // server error — 409 so the UI can just refetch instead of showing a crash.
@@ -653,6 +663,12 @@ async function handleApi(
       // Routing to an agent is the moment work actually starts — the drafting turn
       // that used to fire at intake now fires here, once someone has decided.
       if (flowAction === 'route_to_agent' && dispatch) void startSpecDrafting(out.task, dispatch, owner);
+      // An answer resumes the phase that asked, carrying the answer into the prompt.
+      if (flowAction === 'answer' && dispatch) {
+        const answered = { ...out.task, answer: body.answer ?? '' };
+        if (resumeInto === 'running') void startTaskExecution(answered, dispatch, owner, body.answer);
+        else void startSpecDrafting(answered, dispatch, owner, body.answer);
+      }
 
       sendJson(res, 200, { task: { ...out.task, gate: awaitsHuman(out.task) } });
       return true;
@@ -786,7 +802,7 @@ async function failIfStuck(taskId: string, stuckIn: TaskStatus, owner: Owner, wh
  * "still working" — the exact ambiguity the four gates exist to remove. So a crash is
  * written back as the fourth gate, `failed`, with the reason attached.
  */
-async function startTaskExecution(task: Task, dispatch: MessageHandler | null, owner: Owner): Promise<void> {
+async function startTaskExecution(task: Task, dispatch: MessageHandler | null, owner: Owner, answer?: string): Promise<void> {
   if (!dispatch) {
     await act(task.id, 'fail', { error: 'channel not started yet' }, owner, 'web');
     return;
@@ -796,8 +812,10 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
     `# 任務 ${task.id}：${task.title}\n\n` +
     `## 使用者原始需求\n${task.content}\n\n` +
     `## 已核准的任務架構\n${task.spec}\n\n` +
+    (answer ? `## 你問的問題，使用者回答了\n${answer}\n\n` : '') +
     `完成後：每一份交付物用 add_task_result 記錄，全部記錄完再呼叫 submit_for_review。` +
-    `不要自己判定驗收通過 —— 那是人的工作。`;
+    `不要自己判定驗收通過 —— 那是人的工作。` +
+    `真的卡住、少了只有使用者知道的東西，就呼叫 ask_user 停下來問，不要用猜的往下做。`;
   markLive(task.id, 'executing');
   try {
     await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });
@@ -817,8 +835,10 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
  * `startTaskExecution`: a task left in `draft` after the drafting turn died looks
  * exactly like a task nobody has started yet.
  */
-async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Owner): Promise<void> {
-  const redraft = task.rejectCount > 0;
+async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Owner, answer?: string): Promise<void> {
+  // An answered question is not a redraft: replaying the old rejection reason on top
+  // of a fresh answer is how the same stale 「取消」 came back seven times.
+  const redraft = task.rejectCount > 0 && !answer;
   const text =
     (redraft
       ? `任務 ${task.id} 的架構被退回了（第 ${task.rejectCount} 次），重擬一版。\n\n` +
@@ -827,7 +847,9 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
     `# 任務 ${task.id}：${task.title}\n\n## 使用者原始需求（原話，不要改寫）\n${task.content}\n\n` +
     `先用 get_task 讀完整內容，擬好之後用 submit_task_spec 送審。` +
     `spec 要寫清楚做什麼、順序、會碰到什麼、以及你做了哪些假設 —— 假設是審核最常擋下來的地方。` +
-    `送審之後停下來，不要自己往下執行。`;
+    (answer ? `\n## 你問的問題，使用者回答了\n${answer}\n` : '') +
+    `送審之後停下來，不要自己往下執行。` +
+    `如果需求真的模稜兩可、猜錯會浪費一整趟執行，就呼叫 ask_user 問清楚再擬 —— 問問題是這個流程認得的結束方式。`;
   markLive(task.id, 'drafting');
   try {
     await dispatch({ sessionKey: `task:${task.id}`, text, roleId: task.roleId, owner });

@@ -21,13 +21,14 @@ import type { Task, TaskPatch, TaskStatus } from './types.js';
 export const MAX_REJECTS = 3;
 
 /** What a human is being asked for. `null` means nothing is waiting on a person. */
-export type TaskGate = 'approval' | 'review' | 'failure' | 'feedback';
+export type TaskGate = 'approval' | 'review' | 'failure' | 'feedback' | 'input';
 
 export const GATE_LABEL: Record<TaskGate, string> = {
   approval: '等你審核',
   review: '等你確認成果',
   failure: '執行失敗，等你處理',
   feedback: '等你回饋',
+  input: '等你回答',
 };
 
 export type TaskAction =
@@ -36,6 +37,9 @@ export type TaskAction =
   | 'route_to_manual'
   /** A person finished a `manual` task and recorded what came out of it. */
   | 'complete_manual'
+  /** The agent needs something only the user knows before it can go on. */
+  | 'ask_user'
+  | 'answer'
   | 'drop'
   | 'submit_spec'
   | 'approve'
@@ -52,17 +56,45 @@ export interface ActionPayload {
   roleId?: string;
   tag?: string;
   reason?: string;
+  question?: string;
+  answer?: string;
   error?: string;
   feedback?: string;
 }
 
 export type FlowOutcome = { ok: true; patch: TaskPatch } | { ok: false; error: string };
 
+/**
+ * What a rejected transition should say to the *agent*.
+ *
+ * A guard rejection is not an obstacle to route around, and left as a bare error the
+ * model treats it as one. Measured, once: told `cannot submit_spec a task in "failed"`,
+ * it opened a second task with `create_task`, tried to submit to that, delegated to
+ * another role asking it to "change the task status" (which sent that role off to the
+ * ERP, an unrelated system), and finally wrote three spec files into the workspace —
+ * six turns of work, none of it the work.
+ *
+ * Same failure as a coding harness with no credentials, and the same fix: say that the
+ * state is not yours to change, and that stopping is the correct move.
+ */
+export function describeRefusal(error: string): string {
+  return (
+    `Error: ${error}\n\n` +
+    `這是任務狀態機擋下來的，**不是你能繞過的東西**。不要開一張新任務、不要委派給別人改狀態、` +
+    `也不要把產出寫成檔案當作替代 —— 狀態只有使用者能推動。\n` +
+    `停下來，在回覆裡告訴使用者：這張任務現在的狀態不允許這個動作，以及你想做什麼。`
+  );
+}
+
 /** Which state each action may be taken from. Anything else is rejected by `applyAction`. */
 const ALLOWED_FROM: Record<TaskAction, TaskStatus[]> = {
   route_to_agent: ['backlog'],
   route_to_manual: ['backlog'],
   complete_manual: ['manual'],
+  // Only from the two phases an agent actually runs in. Asking from anywhere else
+  // would mean the agent is answering a question nobody is waiting on.
+  ask_user: ['draft', 'running'],
+  answer: ['awaiting_input'],
   // Anything not yet finished can be pruned. A backlog you cannot prune stops being a
   // backlog and becomes a list you avoid opening.
   drop: ['backlog', 'manual', 'draft', 'failed'],
@@ -85,6 +117,8 @@ export const ACTOR: Record<TaskAction, 'agent' | 'human' | 'system'> = {
   route_to_agent: 'human',
   route_to_manual: 'human',
   complete_manual: 'human',
+  ask_user: 'agent',
+  answer: 'human',
   drop: 'human',
   submit_spec: 'agent',
   approve: 'human',
@@ -125,6 +159,8 @@ export function awaitsHuman(task: Task): TaskGate | null {
     case 'manual':
     case 'dropped':
       return null;
+    case 'awaiting_input':
+      return 'input';
     case 'pending_approval':
       return 'approval';
     case 'pending_review':
@@ -172,6 +208,27 @@ export function applyAction(task: Task, action: TaskAction, payload: ActionPaylo
           rejectReason: undefined,
         },
       };
+    }
+
+    case 'ask_user': {
+      const question = (payload.question ?? '').trim();
+      if (!question) return { ok: false, error: 'ask_user needs a question' };
+      return {
+        ok: true,
+        patch: {
+          status: 'awaiting_input',
+          question,
+          // Remembered rather than inferred on the way back: resuming into the wrong
+          // phase would re-run drafting on an approved task, or execution on a draft.
+          questionFrom: task.status === 'running' ? 'running' : 'draft',
+        },
+      };
+    }
+
+    case 'answer': {
+      const answer = (payload.answer ?? '').trim();
+      if (!answer) return { ok: false, error: 'answer is empty' };
+      return { ok: true, patch: { status: task.questionFrom ?? 'draft', question: undefined } };
     }
 
     case 'route_to_agent': {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, awaitsHuman, MAX_REJECTS } from '../../src/tasks/flow.js';
+import { applyAction, awaitsHuman, describeRefusal, MAX_REJECTS } from '../../src/tasks/flow.js';
 import type { Task, TaskStatus } from '../../src/tasks/types.js';
 
 /**
@@ -143,11 +143,59 @@ describe('routing out of the backlog', () => {
   });
 });
 
+describe('asking instead of failing', () => {
+  it('treats a question as a way to end a turn, not as a failure', () => {
+    // Measured: a drafting turn that ended by asking what a one-word rejection meant
+    // was marked failed, and the agent then spent six turns fighting that state —
+    // opening a second task, delegating to another role to "change the status", and
+    // writing three spec files into the workspace instead.
+    let t = task({ status: 'draft' });
+    const out = applyAction(t, 'ask_user', { question: '「取消」是指整個任務作廢，還是這版 spec 作廢？' });
+    expect(out.ok).toBe(true);
+    t = { ...t, ...(out as { patch: Partial<Task> }).patch } as Task;
+    expect(t.status).toBe('awaiting_input');
+    expect(awaitsHuman(t)).toBe('input');
+    // Remembered, not inferred on the way back: resuming into the wrong phase would
+    // re-run drafting on an approved task.
+    expect(t.questionFrom).toBe('draft');
+  });
+
+  it('resumes the phase that asked', () => {
+    const fromRunning = task({ status: 'running' });
+    const asked = { ...fromRunning, ...(applyAction(fromRunning, 'ask_user', { question: 'x' }) as { patch: Partial<Task> }).patch } as Task;
+    expect(asked.questionFrom).toBe('running');
+    const back = applyAction(asked, 'answer', { answer: '用 A 方案' });
+    expect(back).toEqual({ ok: true, patch: { status: 'running', question: undefined } });
+  });
+
+  it('only lets the agent ask from a phase it actually runs in', () => {
+    for (const status of ['backlog', 'pending_approval', 'archived', 'manual'] as const) {
+      expect(applyAction(task({ status }), 'ask_user', { question: 'x' }).ok).toBe(false);
+    }
+  });
+
+  it('refuses an empty question or an empty answer', () => {
+    expect(applyAction(task({ status: 'draft' }), 'ask_user', { question: '  ' }).ok).toBe(false);
+    expect(applyAction(task({ status: 'awaiting_input' }), 'answer', { answer: '' }).ok).toBe(false);
+  });
+});
+
+describe('a refused transition tells the agent to stop', () => {
+  it('says the state is not the agent\'s to change', () => {
+    // The bare error was read as an obstacle to route around. It is not one.
+    const text = describeRefusal('cannot submit_spec a task in "failed"');
+    expect(text).toMatch(/不是你能繞過的/);
+    expect(text).toMatch(/不要開一張新任務/);
+    expect(text).toMatch(/不要委派給別人改狀態/);
+  });
+});
+
 describe('awaitsHuman', () => {
   it('reports the open gate for every state', () => {
     const cases: [TaskStatus, string | null][] = [
       // The badge counts decisions, not work — see the note in flow.ts.
       ['backlog', null],
+      ['awaiting_input', 'input'],
       ['manual', null],
       ['dropped', null],
       ['draft', null],
