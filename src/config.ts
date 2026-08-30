@@ -41,6 +41,15 @@ export const config = {
   model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini',
   discordToken: process.env.DISCORD_TOKEN ?? '',
   allowShell: process.env.ALLOW_SHELL === 'true',
+  /**
+   * Whether `dispatch_coding_task` is registered. Defaults **on**, because that tool is
+   * the point of the agent-os layer and turning it off by default would silently break
+   * every existing single-operator setup. It exists as a flag at all so the multi-user
+   * startup guard has something to ask for: a coding harness spawns `claude`/`codex`/`pi`
+   * on this machine with these credentials, which is not something an ownership check
+   * can contain.
+   */
+  allowCodingAgent: process.env.ALLOW_CODING_AGENT !== 'false',
   workspaceDir: path.resolve(process.env.WORKSPACE_DIR ?? './workspace'),
   // A second, READ-ONLY guarded root covering the other repos on this machine, so a role can
   // inspect a project's docs/config without paying a coding-harness dispatch just to read a

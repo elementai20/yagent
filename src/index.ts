@@ -15,6 +15,7 @@ import { threadsTrendTool } from './tools/threadsTrend.js';
 import { taskTools } from './tools/tasks.js';
 import { listTaskOwners, recoverOrphanedTasks } from './tasks/recover.js';
 import { migrateToPerOwner } from './migrate.js';
+import { assertSafeForMultipleUsers } from './startupGuard.js';
 import { threadsHotTool } from './tools/threadsHot.js';
 import { quoteCatalogTool } from './tools/quoteCatalog.js';
 import { createQuoteTool } from './tools/createQuote.js';
@@ -56,7 +57,7 @@ async function main() {
   registry.register(loadSkillTool);
   registry.register(searchKnowledgeTool);
   registry.register(readDocTool);
-  registry.register(dispatchCodingTool);
+  if (config.allowCodingAgent) registry.register(dispatchCodingTool);
   registry.register(createDelegateRoleTool(registry));
   // The task flow is always available: unlike the ERP tool groups, its default
   // backend (`local`) needs no credential and no external service.
@@ -124,6 +125,11 @@ async function main() {
     registerTool: (t) => registry.register(t),
     registerChannel: (ch) => channels.push(ch),
   });
+
+  // Before anything is wired: refuse to run with a second person on the allowlist while
+  // the agent can still reach this machine. Data isolation is done; execution isolation
+  // (期 2) is not, and that gap is not something an ownership check closes.
+  assertSafeForMultipleUsers();
 
   // Sessions/memory/context/rooms moved from flat to per-owner directories. Runs
   // before anything reads them, and is a no-op once there is nothing flat left.
