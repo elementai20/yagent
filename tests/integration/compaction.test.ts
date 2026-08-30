@@ -116,7 +116,7 @@ describe('compactHistory', () => {
     fakeLlm().enqueue({ text: '先前做過的事：回答了一串問題。' });
 
     for (let i = 0; i < 12; i++) {
-      await runTurn(new ToolRegistry(), { sessionKey: 'cp-turns', text: `第 ${i} 個問題` });
+      await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'cp-turns', text: `第 ${i} 個問題` });
     }
 
     expect(cap.ofType('context:compact').length).toBeGreaterThan(0);
@@ -136,7 +136,7 @@ describe('compactHistory', () => {
       fakeLlm().enqueue({ text: `回答 ${i}`, usage: { prompt_tokens: 8000, completion_tokens: 50 } });
     }
     for (let i = 0; i < 12; i++) {
-      await runTurn(new ToolRegistry(), { sessionKey: 'cp-model', text: `第 ${i} 個問題` });
+      await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'cp-model', text: `第 ${i} 個問題` });
     }
     expect((await readContextState('cp-model', SOLO_OWNER))!.model).toBe('test/model-a');
 
@@ -144,7 +144,7 @@ describe('compactHistory', () => {
     // iteration has nothing to judge against and does not compact on stale numbers.
     const cap = captureEvents(bus);
     fakeLlm().enqueue({ text: 'ok', usage: { prompt_tokens: 10, completion_tokens: 5 } });
-    await runTurn(new ToolRegistry(), { sessionKey: 'cp-model', text: '換一個模型', model: 'test/model-b' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'cp-model', text: '換一個模型', model: 'test/model-b' });
 
     expect(cap.ofType('context:compact')).toHaveLength(0);
     cap.stop();
@@ -218,7 +218,7 @@ describe('the loop compacts when the window fills', () => {
       { text: '結論' },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'cp-loop', text: '繼續' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'cp-loop', text: '繼續' });
 
     expect(out).toBe('結論');
     const compacted = cap.ofType('context:compact');
@@ -254,7 +254,7 @@ describe('the loop compacts when the window fills', () => {
       { text: '結論' },
     );
 
-    await runTurn(registry, { sessionKey: 'cp-loop-2', text: '繼續' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'cp-loop-2', text: '繼續' });
 
     expect(cap.ofType('context:compact')).toHaveLength(0);
     cap.stop();

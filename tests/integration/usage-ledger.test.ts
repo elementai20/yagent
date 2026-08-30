@@ -4,6 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { captureEvents, clearWorkspace, loadStack, readLedger } from '../helpers/stack.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * Every LLM call must land in `.usage/ledger.jsonl` with the fields the dashboard and
@@ -46,7 +47,7 @@ describe('usage ledger', () => {
       upstream: 'DeepInfra',
     });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'led-1', text: 'go', roleId: 'assistant' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'led-1', text: 'go', roleId: 'assistant' });
 
     const ledger = await readLedger();
     expect(ledger).toHaveLength(1);
@@ -80,7 +81,7 @@ describe('usage ledger', () => {
       { text: 'done', usage: { prompt_tokens: 300, completion_tokens: 20 } },
     );
 
-    await runTurn(registry, { sessionKey: 'led-2', text: 'go' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'led-2', text: 'go' });
 
     const ledger = await readLedger();
     expect(ledger).toHaveLength(2);
@@ -91,7 +92,7 @@ describe('usage ledger', () => {
     const { runTurn, ToolRegistry } = await loadStack();
     fakeLlm().enqueue({ text: 'x', usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 } });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'led-3', text: 'go' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'led-3', text: 'go' });
 
     // fixtures/billing.json: test/model-a is $1/M in, $2/M out.
     const [entry] = await readLedger();
@@ -108,7 +109,7 @@ describe('usage ledger', () => {
       usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, cost: 0.000042 },
     });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'led-4', text: 'go' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'led-4', text: 'go' });
 
     const [entry] = await readLedger();
     expect(entry.costUSD).toBeCloseTo(0.000042, 9);
@@ -119,7 +120,7 @@ describe('usage ledger', () => {
     const cap = captureEvents(bus);
     fakeLlm().enqueue({ text: 'x' });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'led-5', text: 'go' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'led-5', text: 'go' });
 
     expect(cap.ofType('cost:update')).toHaveLength(1);
     expect(cap.ofType('cost:update')[0].entry.sessionKey).toBe('led-5');
@@ -140,10 +141,10 @@ describe('budget enforcement', () => {
 
     // Prime the ledger so the cap is already exceeded.
     fakeLlm().enqueue({ text: 'first', usage: { prompt_tokens: 1_000_000, completion_tokens: 0 } });
-    await runTurn(new ToolRegistry(), { sessionKey: 'bud-1', text: 'one' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'bud-1', text: 'one' });
 
     const before = fakeLlm().requests.length;
-    const out = await runTurn(new ToolRegistry(), { sessionKey: 'bud-1', text: 'two' });
+    const out = await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'bud-1', text: 'two' });
 
     expect(out).toMatch(/^\[budget\]/);
     expect(fakeLlm().requests.length).toBe(before); // not one more call
@@ -173,7 +174,7 @@ describe('budget enforcement', () => {
       { text: 'never reached' },
     );
 
-    await runTurn(registry, { sessionKey: 'bud-2', text: 'go' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'bud-2', text: 'go' });
 
     expect(fakeLlm().requests).toHaveLength(1);
   });

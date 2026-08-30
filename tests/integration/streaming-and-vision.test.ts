@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { captureEvents, clearWorkspace, loadStack, readLedger } from '../helpers/stack.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * Two paths that both go through `complete()` and are easy to break silently.
@@ -28,7 +29,7 @@ describe('streaming', () => {
     const cap = captureEvents(bus);
     fakeLlm().enqueue({ text: '這是一段會被切成好幾塊送出來的回答' });
 
-    const out = await runTurn(new ToolRegistry(), { sessionKey: 'st-1', text: 'go' });
+    const out = await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'st-1', text: 'go' });
 
     const deltas = cap.ofType('llm:delta');
     expect(deltas.length).toBeGreaterThan(1);
@@ -56,7 +57,7 @@ describe('streaming', () => {
       { text: 'done' },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'st-2', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'st-2', text: 'go' });
 
     expect(out).toBe('done');
     expect(seen).toEqual([{ path: '深/路徑/a.md' }]);
@@ -70,7 +71,7 @@ describe('streaming', () => {
       upstream: 'DeepInfra',
     });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'st-3', text: 'go' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'st-3', text: 'go' });
 
     const [entry] = await readLedger();
     expect(entry).toMatchObject({ inputTokens: 250, outputTokens: 40, cachedInputTokens: 128, upstream: 'DeepInfra' });

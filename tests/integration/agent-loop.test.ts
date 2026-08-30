@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { captureEvents, clearWorkspace, loadStack } from '../helpers/stack.js';
 import type { Tool, ToolContext } from '../../src/tools/types.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * The agent loop's observable behaviour: what it returns, what it emits on the bus,
@@ -42,7 +43,7 @@ describe('agent loop', () => {
     const cap = captureEvents(bus);
     fakeLlm().enqueue({ text: '做完了' });
 
-    const out = await runTurn(new ToolRegistry(), { sessionKey: 'test-1', text: '你好' });
+    const out = await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'test-1', text: '你好' });
 
     expect(out).toBe('做完了');
     expect(cap.types()).toEqual(
@@ -67,7 +68,7 @@ describe('agent loop', () => {
       { text: '看完了' },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'test-2', text: '讀檔' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-2', text: '讀檔' });
 
     expect(out).toBe('看完了');
     expect(tool.calls).toHaveLength(1);
@@ -94,7 +95,7 @@ describe('agent loop', () => {
       { text: 'done' },
     );
 
-    await runTurn(registry, { sessionKey: 'test-ctx', text: 'go', channelName: 'web' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-ctx', text: 'go', channelName: 'web' });
 
     expect(tool.calls[0].ctx).toMatchObject({
       sessionKey: 'test-ctx',
@@ -116,7 +117,7 @@ describe('agent loop', () => {
       { text: 'recovered' },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'test-3', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-3', text: 'go' });
 
     expect(out).toBe('recovered');
     expect(tool.calls).toHaveLength(0); // the tool must never see broken args
@@ -143,7 +144,7 @@ describe('agent loop', () => {
       { text: 'handled' },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'test-4', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-4', text: 'go' });
 
     expect(out).toBe('handled');
     const toolMsg = fakeLlm().requests[1].body.messages.find((m: any) => m.role === 'tool');
@@ -157,7 +158,7 @@ describe('agent loop', () => {
       { text: 'ok' },
     );
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'test-5', text: 'go' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'test-5', text: 'go' });
 
     const toolMsg = fakeLlm().requests[1].body.messages.find((m: any) => m.role === 'tool');
     expect(toolMsg.content).toMatch(/unknown tool/i);
@@ -173,7 +174,7 @@ describe('agent loop', () => {
       { text: 'ok' },
     );
 
-    await runTurn(registry, { sessionKey: 'test-6', text: 'go' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-6', text: 'go' });
 
     const toolMsg = fakeLlm().requests[1].body.messages.find((m: any) => m.role === 'tool');
     expect(toolMsg.content.length).toBeLessThan(25_000);
@@ -191,7 +192,7 @@ describe('agent loop', () => {
       { kind: 'toolCalls', toolCalls: [{ name: 'read_file', args: {} }] },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'test-7', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-7', text: 'go' });
 
     expect(fakeLlm().requests).toHaveLength(2);
     expect(out).toMatch(/沒有給出結論/);
@@ -214,7 +215,7 @@ describe('agent loop', () => {
     // No text, no tool calls, finish_reason stop — what a model that can't tool-call does.
     fakeLlm().enqueue({ text: '' });
 
-    const out = await runTurn(registry, { sessionKey: 'empty-1', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'empty-1', text: 'go' });
 
     expect(fakeLlm().requests).toHaveLength(1); // it stopped after one call...
     expect(out).toMatch(/第 1 圈/); // ...so it must not claim otherwise
@@ -231,7 +232,7 @@ describe('agent loop', () => {
     registry.register(stubTool('read_file', 'never runs'));
     fakeLlm().enqueue({ text: '' });
 
-    const out = await runTurn(registry, { sessionKey: 'empty-2', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'empty-2', text: 'go' });
 
     expect(out).toMatch(/tool calling/i);
     expect(out).toMatch(/test\/model-a/); // the model actually used
@@ -243,7 +244,7 @@ describe('agent loop', () => {
     const { runTurn, ToolRegistry } = await loadStack();
     fakeLlm().enqueue({ text: '', reasoning: 'I should call read_file on notes/a.md' });
 
-    const out = await runTurn(new ToolRegistry(), { sessionKey: 'empty-3', text: 'go' });
+    const out = await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'empty-3', text: 'go' });
 
     expect(out).toMatch(/I should call read_file/);
   });
@@ -259,7 +260,7 @@ describe('agent loop', () => {
       { kind: 'toolCalls', toolCalls: [{ name: 'read_file', args: {} }] },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'cap-1', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'cap-1', text: 'go' });
 
     expect(out).toMatch(/連續 2 圈/);
     expect(out).not.toMatch(/空的訊息/);
@@ -269,7 +270,7 @@ describe('agent loop', () => {
     const { runTurn, ToolRegistry } = await loadStack();
     fakeLlm().enqueue({ kind: 'raw', status: 200, body: { error: { message: 'upstream exploded' } } });
 
-    const out = await runTurn(new ToolRegistry(), { sessionKey: 'test-8', text: 'go' });
+    const out = await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'test-8', text: 'go' });
 
     expect(out).toMatch(/^\[agent error\]/);
     expect(out).toMatch(/upstream exploded/i);
@@ -292,7 +293,7 @@ describe('agent loop — tool visibility', () => {
 
     fakeLlm().enqueue({ text: 'advice only' });
 
-    await runTurn(registry, { sessionKey: 'test-advise', text: 'go', actionMode: 'advise' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-advise', text: 'go', actionMode: 'advise' });
 
     const names = fakeLlm().lastRequest()!.body.tools.map((t: any) => t.function.name);
     expect(names).toEqual(expect.arrayContaining(['read_file', 'list_files']));
@@ -308,7 +309,7 @@ describe('agent loop — tool visibility', () => {
 
     fakeLlm().enqueue({ text: 'ok' });
 
-    await runTurn(registry, { sessionKey: 'test-act', text: 'go', actionMode: 'act' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'test-act', text: 'go', actionMode: 'act' });
 
     const names = fakeLlm().lastRequest()!.body.tools.map((t: any) => t.function.name);
     expect(names).toEqual(expect.arrayContaining(['read_file', 'write_file']));

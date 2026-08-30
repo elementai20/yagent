@@ -10,7 +10,7 @@ import type { Role } from './roles/types.js';
 import { budgetGate, describeBudget } from './usage/index.js';
 import { llmProvider, meterLlm } from './usage/meter.js';
 import { config } from './config.js';
-import { SOLO_OWNER, toolWorkspace } from './owner.js';
+import { toolWorkspace } from './owner.js';
 import { feedbackSection } from './tasks/feedback.js';
 import { getTaskStore } from './tasks/index.js';
 import type { Owner } from './owner.js';
@@ -232,11 +232,19 @@ export interface RunTurnOptions {
   /** false = skip intake triage for this turn (the caller has already scoped it). */
   triage?: boolean;
   /**
-   * Whose data this turn acts on. Threaded to `ToolContext` so the task tools write
-   * under the right owner. Defaults to the solo owner, which is what every turn is
-   * until the gate becomes a tenancy model.
+   * Whose data this turn acts on. Threaded to `ToolContext` so every tool writes
+   * under the right owner.
+   *
+   * **Required, not defaulted.** `owner?: Owner` with an `?? SOLO_OWNER` fallback
+   * here is what hid the `delegate_to_role` bug: that call site simply never passed
+   * one, so a signed-in user's delegated sub-turn persisted its session, memory,
+   * context and tool workspace as `solo` — and two users delegating at once shared
+   * that one directory. Making it required turns the next such omission into a
+   * compile error instead of a silent cross-owner write. Callers with no signed-in
+   * user (CLI, Discord) pass `SOLO_OWNER` explicitly, which is a statement rather
+   * than an accident.
    */
-  owner?: Owner;
+  owner: Owner;
 }
 
 /**
@@ -250,11 +258,12 @@ export interface RunTurnOptions {
 export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Promise<string> {
   const { sessionKey, text, roleId, actionMode, depth = 0 } = opts;
   const channelName = opts.channelName ?? 'agent';
-  // Who this turn belongs to. Resolved once here rather than at each use: it decides
-  // which directory the session/memory/context are read from, which owner the ledger
-  // entry lands on, and which browsers the events are fanned out to — three answers
-  // that must not be able to disagree within one turn.
-  const owner = opts.owner ?? SOLO_OWNER;
+  // Who this turn belongs to. It decides which directory the session/memory/context
+  // are read from, which owner the ledger entry lands on, and which browsers the
+  // events are fanned out to — three answers that must not be able to disagree
+  // within one turn. Supplied by the caller; see RunTurnOptions.owner for why there
+  // is no default here.
+  const owner = opts.owner;
   // The owner's tool workspace. Created eagerly because a turn that never writes still
   // has a shell whose cwd must exist, and `list_files` on a missing directory reads as
   // "no files" rather than "not set up yet".
@@ -645,12 +654,17 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
 }
 
 export function createAgent(registry: ToolRegistry, channel: Channel) {
+  // `owner` sits ahead of the two optional parameters on purpose: it is required for
+  // the same reason as RunTurnOptions.owner — a default is a silent cross-owner write
+  // waiting for the one caller that forgets — and a required parameter cannot follow
+  // an optional one. Channels with no signed-in user state SOLO_OWNER themselves
+  // (see IncomingMessage).
   async function handle(
     sessionKey: string,
     text: string,
+    owner: Owner,
     roleId?: string,
     actionMode?: 'act' | 'advise',
-    owner?: Owner,
   ) {
     const finalText = await runTurn(registry, { sessionKey, text, roleId, actionMode, owner, channelName: channel.name });
     await channel.sendReply(sessionKey, finalText);

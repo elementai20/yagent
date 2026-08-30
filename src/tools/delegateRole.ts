@@ -1,6 +1,5 @@
 import { randomUUID } from 'crypto';
 import { bus } from '../events.js';
-import { SOLO_OWNER } from '../owner.js';
 import { getRole } from '../roles/loader.js';
 import { runTurn, MAX_DELEGATION_DEPTH } from '../agent.js';
 import type { Tool, ToolRegistry } from './types.js';
@@ -64,7 +63,7 @@ export function createDelegateRoleTool(registry: ToolRegistry): Tool {
       }
 
       const taskId = randomUUID();
-      const base = { sessionKey: ctx.sessionKey, channel: ctx.channel, roleId: ctx.roleId, ownerSub: (ctx.owner ?? SOLO_OWNER).sub };
+      const base = { sessionKey: ctx.sessionKey, channel: ctx.channel, roleId: ctx.roleId, ownerSub: ctx.owner.sub };
 
       bus.emitEvent({
         type: 'delegate:start',
@@ -80,12 +79,18 @@ export function createDelegateRoleTool(registry: ToolRegistry): Tool {
       // Distinct sub-session so the delegate's history stays isolated from the
       // caller's (and re-delegating to the same member keeps continuity).
       const subKey = `${ctx.sessionKey}::${target.id}`;
+      // The delegate runs as the *caller's* owner, not as a fresh one. Forgetting
+      // this is not a cosmetic attribution slip: the sub-turn reads and writes its
+      // session, memory, context and tool workspace through the owner, so a turn
+      // that fell back to `solo` persisted a signed-in user's delegated work into
+      // someone else's directory — and two users delegating at once shared it.
       const result = await runTurn(registry, {
         sessionKey: subKey,
         text: prompt,
         roleId: target.id,
         depth: depth + 1,
         channelName: ctx.channel,
+        owner: ctx.owner,
       });
 
       const isError = result.startsWith('[agent error]') || result.startsWith('[budget]');

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { loadStack } from '../helpers/stack.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * What `src/llm.ts` puts **on the wire**, and what it makes of what comes back.
@@ -215,7 +216,7 @@ describe('llm.ts — mid-stream upstream failure', () => {
     const { runTurn, ToolRegistry } = await loadStack({ ENABLE_STREAMING: 'true' });
     fakeLlm().enqueue({ kind: 'streamError', message: 'upstream is down' });
 
-    const out = await runTurn(new ToolRegistry(), { sessionKey: 'stream-err', text: 'go' });
+    const out = await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'stream-err', text: 'go' });
 
     expect(out).toMatch(/^\[agent error\]/);
     expect(out).toMatch(/upstream is down/i);

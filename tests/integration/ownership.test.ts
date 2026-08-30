@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeLlm } from '../fakes/index.js';
 import { clearWorkspace, loadStack, readLedger } from '../helpers/stack.js';
 import type { AgentEvent } from '../../src/events.js';
+import { SOLO_OWNER } from '../../src/owner.js';
 
 /**
  * Ownership attribution — the half of multi-user that **cannot be added later**.
@@ -46,16 +47,17 @@ describe('ownership attribution', () => {
     expect(seen.map((e) => e.type)).toContain('turn:end');
   });
 
-  it('falls back to the solo owner rather than leaving an event unowned', async () => {
+  it('stamps the solo owner rather than leaving an event unowned', async () => {
     // Auth is self-disabling, so a turn with no signed-in user is the normal case for
-    // the CLI and Discord channels. `undefined` there would reintroduce exactly the
-    // "nothing to filter by" hole that the required field exists to close.
+    // the CLI and Discord channels. Those channels now pass SOLO_OWNER themselves —
+    // `owner` is required, precisely so that "nobody is signed in" has to be *said*
+    // somewhere rather than arrived at by a default nobody notices.
     const { bus, runTurn, ToolRegistry } = await loadStack();
     fakeLlm().enqueue({ text: 'done' });
 
     const seen: AgentEvent[] = [];
     bus.onEvent((e) => seen.push(e));
-    await runTurn(new ToolRegistry(), { sessionKey: 'own-2', text: 'hello', channelName: 'cli' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'own-2', text: 'hello', channelName: 'cli' });
 
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.filter((e) => e.ownerSub !== 'solo')).toEqual([]);
@@ -281,5 +283,99 @@ describe('per-user budget (期 3b)', () => {
       owner: { sub: 'user-b' },
     });
     expect(stillFine).toBe('ok');
+  });
+});
+
+describe('delegation carries the owner', () => {
+  beforeEach(async () => {
+    fakeLlm().reset();
+    await clearWorkspace();
+  });
+  afterEach(async () => {
+    await clearWorkspace();
+  });
+
+  /**
+   * The regression this file existed for and still missed.
+   *
+   * `delegate_to_role` runs a whole second turn through `runTurn`, and it was the one
+   * call site of three that did not pass `owner`. Because the parameter was optional
+   * with an `?? SOLO_OWNER` default, that compiled: tsc was green, 168 vitest and 47
+   * pytest were green, and every delegated turn a signed-in user started persisted its
+   * session, memory, context and tool workspace under `solo` instead of under them.
+   *
+   * Two consequences, in ascending order of how much they matter:
+   *   - the delegate's history was written where its own caller cannot read it back,
+   *     so re-delegating to the same member never resumed the sub-session it claims to;
+   *   - two different signed-in users delegating at once shared one directory, which is
+   *     the exact cross-owner leak the whole per-owner layout exists to make impossible.
+   *
+   * So this asserts the *path*, not the event: the events already carried `ownerSub`
+   * (they read `ctx.owner`), which is what made the bug invisible — the UI attributed
+   * the delegation correctly while the bytes landed somewhere else.
+   */
+  it('runs the delegate’s turn under the caller’s owner, not solo', async () => {
+    const { runTurn, ToolRegistry, loadSession } = await loadStack();
+    const { createDelegateRoleTool } = await import('../../src/tools/delegateRole.js');
+
+    const registry = new ToolRegistry();
+    registry.register(createDelegateRoleTool(registry));
+
+    // 1: the caller (pm) delegates. 2: the delegate (engineer) answers. 3: the caller
+    // wraps up with the delegate's result in hand.
+    fakeLlm().enqueue({
+      kind: 'toolCalls',
+      toolCalls: [{ id: 'd1', name: 'delegate_to_role', args: { role: 'engineer', task: '做這件事' } }],
+    });
+    fakeLlm().enqueue({ text: '做完了' });
+    fakeLlm().enqueue({ text: '收到' });
+
+    const owner = { sub: 'user-a' };
+    await runTurn(registry, { sessionKey: 'deleg-1', text: '派工', channelName: 'web', roleId: 'pm', owner });
+
+    // The sub-session key the tool derives. It must exist under user-a…
+    const sub = await loadSession('deleg-1::engineer', owner);
+    expect(sub.length).toBeGreaterThan(0);
+    expect(JSON.stringify(sub)).toContain('做這件事');
+
+    // …and must not exist under solo, which is where it used to go.
+    expect(await loadSession('deleg-1::engineer', SOLO_OWNER)).toEqual([]);
+  });
+
+  it('keeps two owners’ delegated sub-sessions apart under the same key', async () => {
+    // Same session key, same delegate, two people. Before the fix both turns wrote
+    // `solo/deleg-shared::engineer.json`, so the second one resumed the first one's
+    // history — one user's delegated work visible inside another's.
+    const { runTurn, ToolRegistry, loadSession } = await loadStack();
+    const { createDelegateRoleTool } = await import('../../src/tools/delegateRole.js');
+
+    const registry = new ToolRegistry();
+    registry.register(createDelegateRoleTool(registry));
+
+    for (const [who, secret] of [
+      ['user-a', 'A 的機密'],
+      ['user-b', 'B 的機密'],
+    ]) {
+      fakeLlm().enqueue({
+        kind: 'toolCalls',
+        toolCalls: [{ id: `d-${who}`, name: 'delegate_to_role', args: { role: 'engineer', task: secret } }],
+      });
+      fakeLlm().enqueue({ text: 'ok' });
+      fakeLlm().enqueue({ text: 'ok' });
+      await runTurn(registry, {
+        sessionKey: 'deleg-shared',
+        text: '派工',
+        channelName: 'web',
+        roleId: 'pm',
+        owner: { sub: who },
+      });
+    }
+
+    const a = JSON.stringify(await loadSession('deleg-shared::engineer', { sub: 'user-a' }));
+    const b = JSON.stringify(await loadSession('deleg-shared::engineer', { sub: 'user-b' }));
+    expect(a).toContain('A 的機密');
+    expect(a).not.toContain('B 的機密');
+    expect(b).toContain('B 的機密');
+    expect(b).not.toContain('A 的機密');
   });
 });

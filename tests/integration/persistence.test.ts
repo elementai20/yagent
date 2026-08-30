@@ -24,7 +24,7 @@ describe('session persistence', () => {
     const { runTurn, ToolRegistry, loadSession } = await loadStack();
     fakeLlm().enqueue({ text: '回答' });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'p-1', text: '問題' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'p-1', text: '問題' });
 
     const saved = (await loadSession('p-1', SOLO_OWNER)) as any[];
     expect(saved.some((m) => m.role === 'system')).toBe(false);
@@ -36,8 +36,8 @@ describe('session persistence', () => {
     const { runTurn, ToolRegistry } = await loadStack();
     fakeLlm().enqueue({ text: '第一次' }, { text: '第二次' });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'p-2', text: '一' });
-    await runTurn(new ToolRegistry(), { sessionKey: 'p-2', text: '二' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'p-2', text: '一' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'p-2', text: '二' });
 
     const second = fakeLlm().requests[1].body.messages;
     expect(second[0].role).toBe('system');
@@ -67,7 +67,7 @@ describe('session persistence', () => {
       { text: 'done' },
     );
 
-    await runTurn(registry, { sessionKey: 'p-3', text: 'go' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'p-3', text: 'go' });
 
     const saved = (await loadSession('p-3', SOLO_OWNER)) as any[];
     const callIds = saved.flatMap((m) => (m.role === 'assistant' ? (m.tool_calls ?? []).map((t: any) => t.id) : []));
@@ -92,7 +92,7 @@ describe('session persistence', () => {
       { kind: 'raw', status: 200, body: { error: { message: 'died' } } },
     );
 
-    const out = await runTurn(registry, { sessionKey: 'p-4', text: 'go' });
+    const out = await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'p-4', text: 'go' });
 
     expect(out).toMatch(/^\[agent error\]/);
     const saved = (await loadSession('p-4', SOLO_OWNER)) as any[];
@@ -103,8 +103,8 @@ describe('session persistence', () => {
     const { runTurn, ToolRegistry, loadSession } = await loadStack();
     fakeLlm().enqueue({ text: 'a' }, { text: 'b' });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'p-a', text: 'to a' });
-    await runTurn(new ToolRegistry(), { sessionKey: 'p-b', text: 'to b' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'p-a', text: 'to a' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'p-b', text: 'to b' });
 
     const a = (await loadSession('p-a', SOLO_OWNER)) as any[];
     const b = (await loadSession('p-b', SOLO_OWNER)) as any[];

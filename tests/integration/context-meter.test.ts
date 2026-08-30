@@ -25,7 +25,7 @@ describe('context meter', () => {
     const cap = captureEvents(bus);
     fakeLlm().enqueue({ text: 'x', usage: { prompt_tokens: 4321, completion_tokens: 12 } });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'cm-1', text: 'go' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'cm-1', text: 'go' });
 
     const [update] = cap.ofType('context:update');
     expect(update).toMatchObject({
@@ -57,7 +57,7 @@ describe('context meter', () => {
       { text: 'done', usage: { prompt_tokens: 900, completion_tokens: 5 } },
     );
 
-    await runTurn(registry, { sessionKey: 'cm-2', text: 'go' });
+    await runTurn(registry, { owner: SOLO_OWNER, sessionKey: 'cm-2', text: 'go' });
 
     const updates = cap.ofType('context:update');
     expect(updates.map((u) => u.promptTokens)).toEqual([100, 900]);
@@ -69,7 +69,7 @@ describe('context meter', () => {
     const { runTurn, ToolRegistry, readContextState } = await loadStack();
     fakeLlm().enqueue({ text: 'x', usage: { prompt_tokens: 777, completion_tokens: 3 } });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'cm-3', text: 'go' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'cm-3', text: 'go' });
 
     const state = await readContextState('cm-3', SOLO_OWNER);
     expect(state).toMatchObject({ sessionKey: 'cm-3', promptTokens: 777, model: 'test/model-a' });
@@ -113,7 +113,7 @@ describe('context window resolution', () => {
     const cap = captureEvents(bus);
     fakeLlm().enqueue({ text: 'x', usage: { prompt_tokens: 50, completion_tokens: 5 } });
 
-    await runTurn(new ToolRegistry(), { sessionKey: 'cm-4', text: 'go', model: 'some/unknown-model' });
+    await runTurn(new ToolRegistry(), { owner: SOLO_OWNER, sessionKey: 'cm-4', text: 'go', model: 'some/unknown-model' });
 
     const [update] = cap.ofType('context:update');
     // The reading still happens — tokens with no bar, not a missing meter.

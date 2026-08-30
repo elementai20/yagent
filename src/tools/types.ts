@@ -12,11 +12,20 @@ export interface ToolContext {
   /** Threads data backend for this turn's role (threads_trend): 'ensembledata' | 'browser'. */
   threadsSource?: string;
   /**
-   * Whose tasks this turn may touch. Carried explicitly rather than read from ambient
-   * config so the task tools cannot accidentally act on someone else's data once the
-   * gate becomes a tenancy model; today it is always the solo owner.
+   * Whose data this turn may touch. Carried explicitly rather than read from ambient
+   * config so a tool cannot accidentally act on someone else's data.
+   *
+   * **Required, and deliberately so.** It was optional (`owner?`) with every reader
+   * spelling `ctx.owner ?? SOLO_OWNER`, which is the shape that let
+   * `delegate_to_role` drop it entirely: the nested turn ran as `solo`, so a
+   * signed-in user's delegated sub-session, tool workspace and ledger entries all
+   * landed in someone else's directory — and two different users' delegated turns
+   * shared one. tsc was green throughout, because a default is exactly what stops
+   * the compiler asking. Same lesson as `Owner` on the stores and `ownerSub` on
+   * `BaseEvent`: on the isolation boundary, optional-with-a-default means the
+   * isolation quietly does not exist.
    */
-  owner?: Owner;
+  owner: Owner;
   /** Delegation nesting depth (0 = top-level user turn). Guards delegate_to_role recursion. */
   delegationDepth?: number;
   /**

@@ -1,5 +1,6 @@
 import { Client, GatewayIntentBits, Events, Partials, type Message } from 'discord.js';
 import { config } from '../config.js';
+import { SOLO_OWNER } from '../owner.js';
 import type { Channel, MessageHandler } from './types.js';
 
 export function createDiscordChannel(): Channel {
@@ -28,7 +29,9 @@ export function createDiscordChannel(): Channel {
     const typing = setInterval(() => void msg.channel.sendTyping().catch(() => {}), 8000);
 
     try {
-      await messageHandler({ sessionKey, text: msg.content });
+      // No signed-in user on this channel — see cliChannel for why SOLO_OWNER is
+      // written here instead of defaulted downstream.
+      await messageHandler({ sessionKey, text: msg.content, owner: SOLO_OWNER });
     } catch (err) {
       console.error('[discord] handler error:', err);
     } finally {

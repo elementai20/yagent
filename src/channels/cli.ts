@@ -1,4 +1,5 @@
 import readline from 'readline';
+import { SOLO_OWNER } from '../owner.js';
 import type { Channel, MessageHandler } from './types.js';
 
 export const cliChannel: Channel = {
@@ -13,7 +14,9 @@ export const cliChannel: Channel = {
         const text = line.trim();
         if (text) {
           try {
-            await onMessage({ sessionKey: 'cli', text });
+            // The CLI has no sign-in, so the solo owner is a fact about this
+            // channel, not a fallback. Stated here rather than defaulted deeper.
+            await onMessage({ sessionKey: 'cli', text, owner: SOLO_OWNER });
           } catch (err) {
             console.error(`\n[error] ${err instanceof Error ? err.message : String(err)}\n`);
           }
