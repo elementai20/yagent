@@ -9,7 +9,7 @@
 ## 1. 這是什麼
 
 `yagent` 是 OpenClaw 核心 agent 架構的極簡 TypeScript 重寫（COSCUP 2026 demo）。在其上就地疊了 **agent-os**：一個編排/觸發/介面層，包住**可抽換的 coding harness**，跑一個**虛擬公司**（13 個角色、手動切換），帶**費用/預算計量**。純自用、要求商業產品級品質、繁中優先。
-工作目錄＝`/Users/yale/Documents/coding/ElementAI/openclaw-proj/yagent`。
+工作目錄＝`/Users/yale/Documents/coding/ElementAI2/star-map-y/yagent-backend`（2026-08-30 從 `ElementAI/openclaw-proj/yagent` 搬來，那份祖本還在磁碟上但不是這個系統）。
 
 ## 2. 架構速覽（模組 → 檔案）
 

@@ -60,7 +60,7 @@ npm --prefix web run build # Next 型別檢查 + static export
 
 `agent-os` = 蓋在 `yagent` 上的「編排/觸發/介面層」，包住**可抽換的 coding harness**，跑一個**虛擬公司**（手動切換 role），帶**費用/預算監測**。純自用、商業產品等級（**內容要專業，不要隨便生成大概的**）。
 
-**重要決策：直接在 `yagent` repo 內就地開發**，不是複製到 `../agent-os/`（`../agent-os/HANDOFF.md` 只是最初的設計調研note，保留即可）。工作目錄＝`/Users/yale/Documents/coding/ElementAI/openclaw-proj/yagent`。
+**重要決策：直接在 `yagent` repo 內就地開發**，不是複製到 `../agent-os/`（`../agent-os/HANDOFF.md` 只是最初的設計調研note，保留即可）。工作目錄＝`/Users/yale/Documents/coding/ElementAI2/star-map-y/yagent-backend`（2026-08-30 從 `ElementAI/openclaw-proj/yagent` 搬來，那份祖本還在磁碟上但不是這個系統）。
 
 ---
 

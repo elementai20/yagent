@@ -14,8 +14,8 @@ ERP（swpm 模組）上的專案只有名字，沒有它在這台機器上的位
 | ERP 專案名 | 本機絕對路徑 | repo | 說明 |
 |---|---|---|---|
 | `form-platform` | `/Users/yale/Documents/coding/ElementAI/form-platform-server` | `github.com/cbot918/form-platform-server` | NestJS + Prisma + pnpm。分支 `feature/authentication`（scoped RBAC）。ERP 的 `repo` 欄位已存這個路徑。**🚨 見下方 e2e 警告。** |
-| `eai-erp` / `eai-erp 權限系統` | `/Users/yale/Documents/coding/ElementAI/eai-erp` | `github.com/cbot918/eai-erp` | Spring Boot + MyBatis。**要 Java 17**，用 `./run.sh` 跑。ERP 的 `repo` 欄位存的是 git URL，路徑看這裡。 |
-| `yagent` | `/Users/yale/Documents/coding/ElementAI/openclaw-proj/yagent` | — | 本系統自己。前端在 `web/`（Next.js，dev server 在 :3000）。 |
+| `eai-erp` / `eai-erp 權限系統` | `/Users/yale/Documents/coding/ElementAI2/star-map-y/yerp`（本機目錄 2026-08-30 改名為 `yerp`，remote 仍叫 eai-erp）| `github.com/cbot918/eai-erp` | Spring Boot + MyBatis。**要 Java 17**，用 `./run.sh` 跑。ERP 的 `repo` 欄位存的是 git URL，路徑看這裡。 |
+| `yagent` | `/Users/yale/Documents/coding/ElementAI2/star-map-y/yagent-backend` | — | 本系統自己。⚠️ **前端是同層 sibling `../yagent-web`，不在 `web/` 底下**（Vite，dev server 在 :3000）—— 動到畫面的任務要派到那個路徑。`ElementAI/openclaw-proj/yagent` 是搬家前的祖本，還在磁碟上但**不是這個系統**，別派過去。 |
 | `coscup-agent` | （未設定） | — | 需要時補上路徑再派工。 |
 
 ## 規則
