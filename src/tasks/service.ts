@@ -10,6 +10,7 @@
 import { bus } from '../events.js';
 import { getTaskStore } from './index.js';
 import { applyAction, awaitsHuman } from './flow.js';
+import { notifyGateOpened } from '../push/notify.js';
 import type { ActionPayload, TaskAction } from './flow.js';
 import type { Owner, Task } from './types.js';
 
@@ -51,9 +52,17 @@ export async function act(
   const outcome = applyAction(task, action, payload);
   if (!outcome.ok) return { ok: false, error: outcome.error };
 
+  const gateBefore = awaitsHuman(task);
   const updated = await store.update(taskId, outcome.patch, owner);
   if (!updated) return { ok: false, error: `task "${taskId}" vanished mid-update` };
 
   emitTaskUpdate(updated, { channel, action });
+
+  // Only on the transition *into* a gate. `act` is the single path every transition
+  // takes, which is what makes "did a gate just open?" answerable in one place instead
+  // of being re-derived by each caller.
+  const gateAfter = awaitsHuman(updated);
+  if (!gateBefore && gateAfter) void notifyGateOpened(updated, gateAfter, owner);
+
   return { ok: true, task: updated };
 }

@@ -34,6 +34,8 @@ import { awaitsHuman } from '../tasks/flow.js';
 import { resolveOwner } from '../tasks/owner.js';
 import { listUnusableFor } from '../coding-agent/unusable.js';
 import { listLive, isLive, markDone, markLive } from '../tasks/live.js';
+import { deleteSub, listSubs, saveSub } from '../push/store.js';
+import { isPushConfigured, sendToOwner } from '../push/send.js';
 import type { Owner, Task, TaskStatus } from '../tasks/types.js';
 import type { TaskAction } from '../tasks/flow.js';
 
@@ -446,6 +448,61 @@ async function handleApi(
     // `gate` is derived once here so the badge count and the list ordering agree with
     // the task:update events, instead of each re-deriving the rule.
     sendJson(res, 200, { tasks: tasks.map((t) => ({ ...t, gate: awaitsHuman(t) })) });
+    return true;
+  }
+
+  // The browser needs the VAPID public key before it can subscribe. Public by design —
+  // it identifies who may send, not who may receive.
+  if (pathname === '/api/push/config' && req.method === 'GET') {
+    sendJson(res, 200, { enabled: isPushConfigured(), publicKey: config.vapidPublicKey });
+    return true;
+  }
+
+  if (pathname === '/api/push/subscribe') {
+    if (!isPushConfigured()) {
+      sendJson(res, 503, { error: 'push not configured (set VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY)' });
+      return true;
+    }
+    let body: { endpoint?: string; keys?: { p256dh: string; auth: string } };
+    try {
+      body = JSON.parse((await readBody(req)).toString() || '{}');
+    } catch {
+      sendJson(res, 400, { error: 'invalid JSON body' });
+      return true;
+    }
+    if (!body.endpoint) {
+      sendJson(res, 400, { error: 'endpoint is required' });
+      return true;
+    }
+    if (req.method === 'DELETE') {
+      await deleteSub(body.endpoint, owner);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+    if (req.method === 'POST') {
+      if (!body.keys?.p256dh || !body.keys?.auth) {
+        sendJson(res, 400, { error: 'keys.p256dh and keys.auth are required' });
+        return true;
+      }
+      await saveSub(
+        { endpoint: body.endpoint, keys: body.keys, userAgent: req.headers['user-agent'] },
+        owner,
+      );
+      sendJson(res, 201, { ok: true, devices: (await listSubs(owner)).length });
+      return true;
+    }
+  }
+
+  // Send a test notification to this user's devices — the only way to tell a working
+  // subscription from a stored one, since a dead endpoint looks identical until you use it.
+  if (pathname === '/api/push/test' && req.method === 'POST') {
+    const delivered = await sendToOwner(owner, {
+      title: '推播測試',
+      body: '看得到這則，表示這台裝置收得到通知。',
+      url: '/',
+      tag: 'push-test',
+    });
+    sendJson(res, 200, { delivered, devices: (await listSubs(owner)).length });
     return true;
   }
 

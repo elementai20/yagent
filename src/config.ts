@@ -266,6 +266,16 @@ export const config = {
   // contradicts itself and makes the assistant worse, not better. 0 disables it.
   taskFeedbackLimit: Number(process.env.TASK_FEEDBACK_LIMIT ?? 5),
 
+  // Web Push. Self-disabling like the auth gate: no keys → no notifications and no
+  // error, because a machine without a public HTTPS origin cannot register a service
+  // worker anyway and would only produce noise. Generate a pair with:
+  //   node -e "console.log(require('web-push').generateVAPIDKeys())"
+  vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? '',
+  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY ?? '',
+  // Must be a mailto: or https: URL — push services reject anything else, and some
+  // of them use it to reach you when your sends start failing.
+  vapidSubject: process.env.VAPID_SUBJECT ?? 'mailto:noreply@example.com',
+
   // Voice transcription (separate from the chat LLM — OPENAI_BASE_URL/OpenRouter
   // does not serve /audio/transcriptions). Powers the web UI mic fallback.
   voiceApiUrl: process.env.VOICE_API_URL ?? 'https://api.openai.com/v1',
