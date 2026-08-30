@@ -5,7 +5,6 @@ import type { TaskStore } from './types.js';
 export type {
   NewResult,
   NewTask,
-  Owner,
   Task,
   TaskFilter,
   TaskPatch,

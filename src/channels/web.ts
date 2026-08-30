@@ -31,13 +31,14 @@ import type { AuthUser } from '../auth/types.js';
 import { getTaskStore, listTaskStores } from '../tasks/index.js';
 import { act, emitTaskUpdate, note } from '../tasks/service.js';
 import { awaitsHuman } from '../tasks/flow.js';
-import { resolveOwner } from '../tasks/owner.js';
+import { resolveOwner } from '../owner.js';
 import { listUnusableFor } from '../coding-agent/unusable.js';
 import { recordTurn, takeLastText } from '../tasks/turnlog.js';
 import { listLive, isLive, markDone, markLive } from '../tasks/live.js';
 import { deleteSub, listSubs, saveSub } from '../push/store.js';
 import { isPushConfigured, sendToOwner } from '../push/send.js';
-import type { Owner, Task, TaskStatus } from '../tasks/types.js';
+import type { Owner } from '../owner.js';
+import type { Task, TaskStatus } from '../tasks/types.js';
 import type { TaskAction } from '../tasks/flow.js';
 
 /**

@@ -16,11 +16,10 @@
 
 import fs from 'fs/promises';
 import path from 'path';
-import { config } from '../config.js';
+import { ownedDir, type Owner } from '../owner.js';
 import type {
   NewResult,
   NewTask,
-  Owner,
   Task,
   TaskFilter,
   TaskPatch,
@@ -39,28 +38,9 @@ function safeSegment(s: string): string {
   return s.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-/**
- * The owner directory is **validated, not sanitized** — the one place in this module
- * that refuses input instead of cleaning it.
- *
- * Cleaning would be safe against traversal (`../..` becomes `_____`) but introduces a
- * worse failure: sanitizing is lossy, so two different subs that differ only in a
- * stripped character collapse into the same directory and silently share tasks. That
- * is the same hazard `normalizeSessionKey` is documented to carry, and here it lands
- * on the isolation boundary itself. Google's `sub` is an opaque machine-generated id
- * that is already in this alphabet, so rejecting anything else costs nothing real and
- * makes the collision class impossible rather than improbable.
- */
-const SAFE_SUB = /^[a-zA-Z0-9_-]+$/;
-
+/** `.tasks/<ownerSub>/`. The validate-don't-sanitize rule lives in `src/owner.ts`. */
 function ownerDir(owner: Owner): string {
-  if (!SAFE_SUB.test(owner.sub)) {
-    throw new Error(
-      `[tasks] refusing owner.sub ${JSON.stringify(owner.sub)} — must match ${SAFE_SUB}. ` +
-        `Sanitizing it instead would let two different owners share one directory.`,
-    );
-  }
-  return path.join(config.workspaceDir, '.tasks', owner.sub);
+  return ownedDir('.tasks', owner);
 }
 
 function taskPath(id: string, owner: Owner): string {

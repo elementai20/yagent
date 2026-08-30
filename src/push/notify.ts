@@ -11,7 +11,8 @@
 
 import { awaitsHuman, GATE_LABEL, type TaskGate } from '../tasks/flow.js';
 import { getTaskStore } from '../tasks/index.js';
-import type { Owner, Task } from '../tasks/types.js';
+import type { Owner } from '../owner.js';
+import type { Task } from '../tasks/types.js';
 import { sendToOwner } from './send.js';
 
 /**

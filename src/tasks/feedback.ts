@@ -21,7 +21,7 @@
 
 import { config } from '../config.js';
 import { getTaskStore } from './index.js';
-import type { Owner } from './types.js';
+import type { Owner } from '../owner.js';
 
 export interface FeedbackScope {
   roleId?: string;

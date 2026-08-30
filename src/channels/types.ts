@@ -1,4 +1,4 @@
-import type { Owner } from '../tasks/types.js';
+import type { Owner } from '../owner.js';
 
 export interface IncomingMessage {
   sessionKey: string;

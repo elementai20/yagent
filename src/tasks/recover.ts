@@ -17,7 +17,7 @@
 
 import { getTaskStore } from './index.js';
 import { act } from './service.js';
-import type { Owner } from './types.js';
+import type { Owner } from '../owner.js';
 
 export async function recoverOrphanedTasks(owners: Owner[]): Promise<number> {
   let recovered = 0;

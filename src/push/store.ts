@@ -15,7 +15,7 @@ import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../config.js';
-import type { Owner } from '../tasks/types.js';
+import type { Owner } from '../owner.js';
 
 export interface PushSub {
   endpoint: string;

@@ -14,7 +14,7 @@
 
 import { bus } from '../events.js';
 import { note } from './service.js';
-import type { Owner } from './types.js';
+import type { Owner } from '../owner.js';
 
 export type TurnPhase = 'drafting' | 'executing';
 

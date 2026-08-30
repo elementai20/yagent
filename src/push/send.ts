@@ -17,7 +17,7 @@
 
 import webpush from 'web-push';
 import { config } from '../config.js';
-import type { Owner } from '../tasks/types.js';
+import type { Owner } from '../owner.js';
 import { deleteSub, listSubs } from './store.js';
 
 let configured = false;

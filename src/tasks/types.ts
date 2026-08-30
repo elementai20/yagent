@@ -1,3 +1,4 @@
+import type { Owner } from '../owner.js';
 import type { TaskLogEntry } from './log.js';
 
 /**
@@ -25,13 +26,6 @@ import type { TaskLogEntry } from './log.js';
  * multi-user version is a filter change instead of a signature change on every method.
  * Today there is exactly one owner; the parameter is the cheap half of that design.
  */
-export interface Owner {
-  /** `AuthUser.sub` — Google's stable account id. Not the email; an email can be reassigned. */
-  sub: string;
-  /** Only the `erp` backend needs this, to map onto an `app_user` row. */
-  email?: string;
-}
-
 export type TaskStatus =
   /**
    * 內容 recorded, nothing decided yet — the backlog.

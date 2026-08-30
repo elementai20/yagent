@@ -13,7 +13,8 @@ import { ACTOR, applyAction, awaitsHuman } from './flow.js';
 import { appendLog, type TaskLogEntry } from './log.js';
 import { notifyGateOpened } from '../push/notify.js';
 import type { ActionPayload, TaskAction } from './flow.js';
-import type { Owner, Task } from './types.js';
+import type { Owner } from '../owner.js';
+import type { Task } from './types.js';
 
 export interface ActResult {
   ok: boolean;
