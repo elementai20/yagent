@@ -1,6 +1,6 @@
 # 設計評估 — 多使用者隔離（2026-08-30）
 
-> 狀態：**期 0 與期 1 已實作**（2026-08-30 晚）。期 2、期 3 未做 —— 見 §7 的表與最後一節。
+> 狀態：**期 0–3 全部實作完**（2026-08-30 晚）。剩下的只有「第二個人要能用工具」那件事 —— 見 §7 的表與 §9。
 > 起點是 [`HANDOFF-2026-08-30-auth.md`](HANDOFF-2026-08-30-auth.md) §0
 > 建議的第 2 項。auth 那輪做的是**門**，這份談的是門後面的**牆**。
 > 事實基準是程式碼（2026-08-30，`new-core/pi` @ `7de15ec`），不是既有文件。
@@ -46,7 +46,10 @@ auth handoff 寫的「第二個人進來會看到你的全部對話」是 (A)。
 
 ## 3. 實際漏在哪（逐條有程式碼依據）
 
-> **2026-08-30 更新**：1–6、10（rooms）已堵。7、8、9、10（geo/monitor）、11 還開著。
+> **2026-08-30 更新**：1–8、10 全部堵掉了。**9（`PROJECTS_ROOT`）本質上堵不掉** ——
+> 它是機器的磁碟，不是誰的資料 —— 所以改由啟動閘門擋住「兩個人 + 它還開著」這個組合。
+> 11（`POST /api/roles/:id` 誰都能改全公司設定）還開著，那大概是刻意共用（同
+> `roles.json` / `skills/` / `knowledge/`，公司共用設定不按人複製）。
 
 | # | 漏點 | 位置 | 嚴重度 |
 |---|---|---|---|
@@ -148,9 +151,11 @@ auth handoff 寫的「第二個人進來會看到你的全部對話」是 (A)。
 | **1** | WS fan-out 過濾 + session 端點按人 + 不信任 client 給的 key | ✅ 做完 |
 | **1.5** | 選項 2 的做法用在四個對話 store 上（`.sessions` / `.memory` / `.context` / `.rooms`）+ 舊資料遷移 | ✅ 做完 |
 | **3a** | host shell / `PROJECTS_ROOT` / coding harness 的**啟動硬閘門** | ✅ 提前做完 |
-| **0'** | 掛 Zeabur volume | ⬜ Yale 的 console 操作，**最優先** |
-| **2** | 剩下的 per-user workspace root：`ctx.workspaceDir`、ledger、monitor、geo、sandbox、files-browse | ⬜ 主線 |
-| **3b** | `user` budget scope | ⬜ |
+| **0'** | 掛 Zeabur volume | ✅ Yale 已掛 |
+| **2a** | `ctx.workspaceDir` → `files/<sub>/`、shell 沙箱按 owner、`/api/files` 按人 | ✅ 做完 |
+| **2b** | monitor / geo / 帳本的視野 | ✅ 做完 |
+| **3b** | `user` budget scope | ✅ 做完 |
+| — | 讓第二個人也能用 shell / coding harness | ⬜ 需要真沙箱或每人自己帶憑證，見 §9 |
 
 期 0 與期 1 就算最後決定不做完整隔離也值得做。
 
@@ -195,6 +200,23 @@ files-browse）留在期 2。
 而且有歧義時**拒絕搬**。這台機器上 `.tasks/` 底下是一個真的 Google sub，所以直接
 搬去 `solo` 會讓人登入後看到空的 session 列表配滿的任務列表。
 
-**還不能讓第二個人登入。** 執行隔離（期 2）沒做，所以 `src/startupGuard.ts` 會在
-白名單超過一人、而 host shell / `PROJECTS_ROOT` / `dispatch_coding_task` 還開著時
-**拒絕啟動**。要嘛關掉那三個（第二個人就只有純對話），要嘛先做完期 2。
+### 期 2、3 做完之後（同一天稍晚）
+
+工具那半也搬了：`ctx.workspaceDir` → `files/<ownerSub>/`，shell 沙箱按 owner 分，
+`/api/files` 只列自己的。monitor / geo / 帳本改成「共用檔案、讀的時候才切」。
+`user` budget scope 補上。
+
+**兩個新的判斷，都是同一條原則的兩面：**
+
+1. **帳本與 monitor 不拆檔案。** 拆了會打壞每一個預算 —— `budgetGate` 是把整份
+   加總的，每人一份帳本等於一個全域上限被兩個人各花一次。所以逐筆按人過濾，
+   **聚合維持全域**：共用上限是你受它拘束的約束，藏起來只會讓「預算已用盡」
+   出現時哪裡都找不到解釋。monitor 的 `countToday()` 更硬 —— 那是 **token 的**
+   配額不是人的，按人算會告訴第二個人他今天第一次呼叫，而額度早就沒了。
+2. **`PROJECTS_ROOT` 本質上隔離不了。** 它是機器的磁碟，不是誰的資料。所以它不是
+   被「修好」，是被閘門擋住 —— 這是這輪唯一一個「做不到，所以改成拒絕」的地方。
+
+**第二個人現在可以登入了，但能做的事會少一些。** 閘門仍然要求關掉 host shell、
+`PROJECTS_ROOT`、`dispatch_coding_task` —— 那三項繞過工作區，不是換個目錄擋得住的。
+`SHELL_BACKEND=docker` 已經可以通過（容器按 owner 命名、只掛他自己的工作區）。
+要讓第二個人也能用 coding harness，需要的是**每人自己帶憑證**，那還沒設計。
