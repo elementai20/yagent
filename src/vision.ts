@@ -40,6 +40,8 @@ export function isVisionConfigured(): boolean {
  * under-report every message that carries a screenshot.
  */
 export async function describeImage(opts: {
+  /** Whose spend this is — every one of these calls happens inside someone's turn. */
+  ownerSub?: string;
   image: Buffer;
   mime: string;
   /** What the user actually wants from the image, if they said. Sharpens the transcription. */
@@ -68,7 +70,7 @@ export async function describeImage(opts: {
     model,
   );
 
-  await meterLlm(res, { sessionKey: opts.sessionKey, model, channelName: opts.channelName });
+  await meterLlm(res, { sessionKey: opts.sessionKey, model, channelName: opts.channelName, ownerSub: opts.ownerSub });
 
   return res.message.content?.trim() ?? '(圖片無法轉述)';
 }

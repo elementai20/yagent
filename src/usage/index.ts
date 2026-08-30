@@ -1,4 +1,5 @@
 import { bus } from '../events.js';
+import { SOLO_OWNER } from '../owner.js';
 import { loadBilling } from './billing.js';
 import { appendUsage, readUsage } from './ledger.js';
 import type { Budget, BudgetStatus, UsageEntry } from './types.js';
@@ -76,6 +77,7 @@ export async function recordUsage(entry: UsageEntry, meta: { channel: string }):
     sessionKey: entry.sessionKey,
     channel: meta.channel,
     roleId: entry.roleId,
+    ownerSub: entry.ownerSub ?? SOLO_OWNER.sub,
     ts: Date.now(),
   });
 
@@ -93,6 +95,7 @@ export async function recordUsage(entry: UsageEntry, meta: { channel: string }):
         sessionKey: entry.sessionKey,
         channel: meta.channel,
         roleId: entry.roleId,
+        ownerSub: entry.ownerSub ?? SOLO_OWNER.sub,
         ts: Date.now(),
       });
     }

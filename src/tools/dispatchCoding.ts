@@ -2,6 +2,7 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { config } from '../config.js';
 import { bus } from '../events.js';
+import { SOLO_OWNER } from '../owner.js';
 import { getCodingAgent } from '../coding-agent/index.js';
 import { classifyFailure, describeUnusable } from '../coding-agent/failures.js';
 import { knownUnusable, noteUnusable } from '../coding-agent/unusable.js';
@@ -88,7 +89,7 @@ export const dispatchCodingTool: Tool = {
     }
 
     const taskId = randomUUID();
-    const base = { sessionKey: ctx.sessionKey, channel: ctx.channel };
+    const base = { sessionKey: ctx.sessionKey, channel: ctx.channel, ownerSub: (ctx.owner ?? SOLO_OWNER).sub };
 
     bus.emitEvent({
       type: 'dispatch:start',
@@ -121,6 +122,7 @@ export const dispatchCodingTool: Tool = {
         ts: Date.now(),
         sessionKey: ctx.sessionKey,
         roleId: ctx.roleId,
+        ownerSub: (ctx.owner ?? SOLO_OWNER).sub,
         source: 'coding-agent',
         provider,
         keyId,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createLocalTaskStore } from '../../src/tasks/local.js';
-import type { Owner } from '../../src/tasks/types.js';
+import type { Owner } from '../../src/owner.js';
 
 /**
  * The `local` backend's one structural claim: tasks are laid out per owner from the

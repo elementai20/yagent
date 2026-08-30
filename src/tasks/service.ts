@@ -36,6 +36,7 @@ export function emitTaskUpdate(task: Task, opts: { channel: string; action?: Tas
     sessionKey: task.sessionKey ?? `task:${task.id}`,
     channel: opts.channel,
     roleId: task.roleId,
+    ownerSub: task.ownerSub,
     ts: Date.now(),
   });
 }

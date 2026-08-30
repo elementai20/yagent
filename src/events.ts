@@ -14,6 +14,17 @@ export interface BaseEvent {
   channel: string;
   /** Active virtual-company role id for this turn, if any. */
   roleId?: string;
+  /**
+   * Whose turn this is (`Owner.sub`). **Required on purpose.**
+   *
+   * The web channel fans every event out over one WebSocket per browser, and without
+   * this there is nothing on an event to filter it by — which is why the fan-out was
+   * unconditional and a second person's `llm:delta` streamed token-by-token into your
+   * tab. A required field means the compiler, not a reviewer, catches the next emitter
+   * that forgets; events are never persisted, so there is no old data to make optional
+   * for (unlike `UsageEntry.ownerSub`).
+   */
+  ownerSub: string;
   ts: number;
 }
 

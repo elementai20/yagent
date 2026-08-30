@@ -7,6 +7,16 @@ export interface UsageEntry {
   ts: number;
   sessionKey: string;
   roleId?: string;
+  /**
+   * Who this spend belongs to (`Owner.sub`).
+   *
+   * Optional only because the ledger is append-only jsonl and entries written before
+   * ownership was recorded genuinely have no owner — absent means "unattributable",
+   * which is the truth, not a default. Always written from here on: this is the one
+   * field that cannot be backfilled, because after the fact there is no way to tell
+   * whose 9,480 tokens those were.
+   */
+  ownerSub?: string;
   /** Where the spend came from. */
   source: 'llm' | 'coding-agent';
   /** 'openrouter' | 'openai' | 'claude-subscription' | … */

@@ -248,6 +248,11 @@ export interface RunTurnOptions {
 export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Promise<string> {
   const { sessionKey, text, roleId, actionMode, depth = 0 } = opts;
   const channelName = opts.channelName ?? 'agent';
+  // Who this turn belongs to. Resolved once here rather than at each use: it decides
+  // which directory the session/memory/context are read from, which owner the ledger
+  // entry lands on, and which browsers the events are fanned out to — three answers
+  // that must not be able to disagree within one turn.
+  const owner = opts.owner ?? SOLO_OWNER;
   let finalText = '';
 
   await withSessionLock(sessionKey, async () => {
@@ -256,7 +261,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     // role's default; default is 'act'.
     const mode: 'act' | 'advise' = actionMode ?? role.actionMode ?? 'act';
     const history = (await loadSession(sessionKey)) as Message[];
-    const systemPrompt = await buildSystemPrompt(sessionKey, role, mode, opts.owner ?? SOLO_OWNER);
+    const systemPrompt = await buildSystemPrompt(sessionKey, role, mode, owner);
 
     const messages: Message[] = [
       { role: 'system', content: systemPrompt },
@@ -291,6 +296,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           toolNames: tools.map((t) => t.function.name),
           channelName,
           roleId: role.id,
+          ownerSub: owner.sub,
         })
       : defaultTriage('未啟用分流');
 
@@ -332,13 +338,13 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
       roleId: role.id,
       codingAgent: role.codingAgent,
       threadsSource: role.threadsSource,
-      owner: opts.owner ?? SOLO_OWNER,
+      owner,
       delegationDepth: depth,
       shellTimeoutMs,
     };
     let iteration = 0;
 
-    const meta = { sessionKey, channel: channelName, roleId: role.id };
+    const meta = { sessionKey, channel: channelName, roleId: role.id, ownerSub: owner.sub };
     console.log(`\n[loop] session=${sessionKey} role=${role.id}${depth ? ` depth=${depth}` : ''}`);
     bus.emitEvent({ type: 'turn:start', text, ts: Date.now(), ...meta });
     if (wantTriage) {
@@ -426,7 +432,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
             lastPromptTokens / contextWindow > config.compactAtPct
           ) {
             const before = messages.length;
-            const outcome = await compactHistory({ messages, sessionKey, roleId: role.id, channelName });
+            const outcome = await compactHistory({ messages, sessionKey, roleId: role.id, channelName, ownerSub: owner.sub });
             if (outcome.messages) {
               messages.length = 0;
               messages.push(...outcome.messages);
@@ -458,7 +464,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
 
           // Meter the orchestrator LLM call.
           if (response.usage) {
-            await meterLlm(response, { sessionKey, model, channelName, roleId: role.id });
+            await meterLlm(response, { sessionKey, model, channelName, roleId: role.id, ownerSub: owner.sub });
 
             // Context meter. `inputTokens` IS how full the window was for this call —
             // no tokenizer, no estimate. Emitted every iteration so a long turn visibly

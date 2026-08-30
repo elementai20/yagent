@@ -146,6 +146,7 @@ async function handleApi(
         hint: url.searchParams.get('hint') ?? undefined,
         sessionKey: url.searchParams.get('sessionKey') ?? 'web',
         channelName: 'web',
+        ownerSub: owner.sub,
       });
       sendJson(res, 200, { text });
     } catch (err) {

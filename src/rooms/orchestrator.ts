@@ -5,6 +5,7 @@ import { withSessionLock } from '../session.js';
 import { isAborting, clearAbort } from '../abort.js';
 import { bus } from '../events.js';
 import { meterLlm } from '../usage/meter.js';
+import { SOLO_OWNER, type Owner } from '../owner.js';
 import { config } from '../config.js';
 import type { ToolRegistry } from '../tools/types.js';
 import type { Role } from '../roles/types.js';
@@ -65,7 +66,7 @@ interface RoundContext {
  * room, so a discussion that turns out to need the CFO can have him without the user
  * dragging him in. Whoever is picked is added to the room for good (see runRoomMessage).
  */
-async function pickSpeakers(room: Room, roles: Role[], ctx: RoundContext): Promise<string[]> {
+async function pickSpeakers(room: Room, roles: Role[], ctx: RoundContext, owner: Owner): Promise<string[]> {
   const inRoom = room.participants.map((id) => roles.find((x) => x.id === id)).filter((r): r is Role => !!r);
   const outside = config.roomAutoInvite ? roles.filter((r) => !room.participants.includes(r.id)) : [];
   const cap = ctx.round === 1 ? MAX_SPEAKERS : MAX_FOLLOWUP_SPEAKERS;
@@ -110,7 +111,7 @@ async function pickSpeakers(room: Room, roles: Role[], ctx: RoundContext): Promi
   );
 
   // Meter the moderator call (attributed to the room session, no role).
-  await meterLlm(res, { sessionKey: `room:${room.id}`, model: config.model, channelName: 'web' });
+  await meterLlm(res, { sessionKey: `room:${room.id}`, model: config.model, channelName: 'web', ownerSub: owner.sub });
 
   const allowed = new Set([...room.participants, ...outside.map((r) => r.id)]);
   const raw = res.message.content ?? '';
@@ -142,7 +143,12 @@ async function pickSpeakers(room: Room, roles: Role[], ctx: RoundContext): Promi
  * could end with "@CFO 給我 break-even 數字" and nothing would happen — roles addressing each
  * other was decoration, because only a new user message could start a round.
  */
-export async function runRoomMessage(registry: ToolRegistry, roomId: string, text: string): Promise<void> {
+export async function runRoomMessage(
+  registry: ToolRegistry,
+  roomId: string,
+  text: string,
+  owner: Owner = SOLO_OWNER,
+): Promise<void> {
   await withSessionLock(`room:${roomId}`, async () => {
     // Now that rooms can be created and deleted, an unknown id means the room is
     // gone (or the client is stale) — routing the message into the default room
@@ -154,7 +160,7 @@ export async function runRoomMessage(registry: ToolRegistry, roomId: string, tex
     }
     const roles = await loadRoles();
     const roomKey = `room:${room.id}`;
-    const base = { sessionKey: roomKey, channel: 'web' };
+    const base = { sessionKey: roomKey, channel: 'web', ownerSub: owner.sub };
 
     /** Append to the transcript, persist, and fan out — the three always go together. */
     const say = async (speaker: string, body: string, speakerName?: string) => {
@@ -196,7 +202,7 @@ export async function runRoomMessage(registry: ToolRegistry, roomId: string, tex
         break;
       }
 
-      const speakers = await pickSpeakers(room, roles, { round, userText: text, spoken });
+      const speakers = await pickSpeakers(room, roles, { round, userText: text, spoken }, owner);
       if (speakers.length === 0) break;
       if (round === maxRounds) hitCap = true;
 
@@ -250,6 +256,7 @@ export async function runRoomMessage(registry: ToolRegistry, roomId: string, tex
             text: prompt,
             roleId: role.id,
             channelName: 'web',
+            owner,
             // The moderator already decided this member should speak, and a room turn is
             // one conversational contribution rather than an open-ended task — so skip
             // intake triage instead of paying for a classification per speaker per round.

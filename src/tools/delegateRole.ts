@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { bus } from '../events.js';
+import { SOLO_OWNER } from '../owner.js';
 import { getRole } from '../roles/loader.js';
 import { runTurn, MAX_DELEGATION_DEPTH } from '../agent.js';
 import type { Tool, ToolRegistry } from './types.js';
@@ -63,7 +64,7 @@ export function createDelegateRoleTool(registry: ToolRegistry): Tool {
       }
 
       const taskId = randomUUID();
-      const base = { sessionKey: ctx.sessionKey, channel: ctx.channel, roleId: ctx.roleId };
+      const base = { sessionKey: ctx.sessionKey, channel: ctx.channel, roleId: ctx.roleId, ownerSub: (ctx.owner ?? SOLO_OWNER).sub };
 
       bus.emitEvent({
         type: 'delegate:start',

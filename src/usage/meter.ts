@@ -37,6 +37,8 @@ export interface MeterContext {
   channelName: string;
   /** The role this spend is attributed to, when the call belongs to one. */
   roleId?: string;
+  /** Who the spend belongs to. Every caller has it — the loop threads `Owner` already. */
+  ownerSub?: string;
   /** Defaults to `'llm'`; a coding-harness dispatch passes its own. */
   source?: UsageEntry['source'];
 }
@@ -66,6 +68,7 @@ export async function meterLlm(res: LlmResult, ctx: MeterContext): Promise<numbe
       ts: Date.now(),
       sessionKey: ctx.sessionKey,
       roleId: ctx.roleId,
+      ownerSub: ctx.ownerSub,
       source: ctx.source ?? 'llm',
       provider,
       keyId: provider,

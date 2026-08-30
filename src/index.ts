@@ -138,7 +138,7 @@ async function main() {
       // orchestrator (moderator picks speakers → each runs its own turn)
       // instead of the single-role agent loop.
       const roomMatch = msg.sessionKey.match(/^room:([^:]+)$/);
-      if (roomMatch) return runRoomMessage(registry, roomMatch[1], msg.text);
+      if (roomMatch) return runRoomMessage(registry, roomMatch[1], msg.text, msg.owner);
       return agent.handle(msg.sessionKey, msg.text, msg.roleId, msg.actionMode, msg.owner);
     });
     console.log(`[gateway] channel started: ${ch.name}`);

@@ -92,6 +92,8 @@ const SUMMARY_PROMPT = `你要把一段 agent 對話紀錄壓縮成摘要，讓�
  * the turn take its chances, which is strictly better than losing the transcript.
  */
 export async function compactHistory(opts: {
+  /** Whose spend this is — every one of these calls happens inside someone's turn. */
+  ownerSub?: string;
   messages: Message[];
   sessionKey: string;
   roleId?: string;
@@ -123,6 +125,7 @@ export async function compactHistory(opts: {
       model,
       channelName: opts.channelName,
       roleId: opts.roleId,
+      ownerSub: opts.ownerSub,
     });
 
     const summary = res.message.content?.trim();
