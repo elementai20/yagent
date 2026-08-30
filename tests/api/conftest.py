@@ -73,7 +73,10 @@ def backend_auth_split(fake_llm):
     The split deploy is where the cookie and redirect rules diverge from the monolith,
     and where a misconfiguration looks like a broken login rather than a broken setting.
     """
-    yield from _boot_backend(fake_llm, {**AUTH_ENV, "WEB_ORIGIN": "http://localhost:4321"})
+    # Two origins, comma-separated: the shape a dev server plus a tunnel actually takes.
+    yield from _boot_backend(
+        fake_llm, {**AUTH_ENV, "WEB_ORIGIN": "http://localhost:4321,https://phone.example"}
+    )
 
 
 def _boot_backend(fake_llm, extra_env: dict[str, str]):

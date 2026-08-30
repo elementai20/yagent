@@ -56,6 +56,16 @@ export const config = {
   portFromPaaS: process.env.PORT != null,
   // Allowed CORS origin for the REST API when the frontend is deployed separately.
   // Set to the web UI's URL in prod; '*' is fine for local/demo.
+  /**
+   * Which browser origins may talk to this server, comma-separated. `'*'` (the
+   * default) allows any, without credentials.
+   *
+   * A list rather than one value because one machine legitimately serves several at
+   * once — the Vite dev server, a tunnel a phone reaches, and the monolith itself —
+   * and a single value silently breaks the two it is not. Note this is still an
+   * allowlist: a listed origin is echoed back, an unlisted one never is, which is what
+   * keeps `Allow-Credentials` safe to send.
+   */
   webOrigin: process.env.WEB_ORIGIN ?? '*',
 
   // --- Auth (Google sign-in) ---

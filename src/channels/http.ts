@@ -31,26 +31,49 @@ export function readBody(req: http.IncomingMessage, cap = MAX_AUDIO_BYTES): Prom
 }
 
 /**
- * Allow the separately-deployed web UI to call the API cross-origin.
+ * The configured origins. Comma-separated, so several frontends can coexist — one
+ * machine legitimately serves the Vite dev server, a tunnel a phone reaches, and the
+ * monolith at the same time, and a single value silently breaks the two it is not.
+ */
+export function allowedOrigins(): string[] {
+  return config.webOrigin
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return false;
+  const list = allowedOrigins();
+  return list.includes('*') || list.includes(origin.replace(/\/+$/, ''));
+}
+
+/**
+ * Allow a separately-served web UI to call the API cross-origin.
  *
  * Credentials (the refresh cookie) are only offered to an origin named explicitly in
  * `WEB_ORIGIN`. With the `'*'` default they are not, and that is not a limitation to
- * work around: `Allow-Credentials` plus a reflected origin would let any page on the
+ * work around: `Allow-Credentials` plus a *reflected* origin would let any page on the
  * internet call /api/auth/refresh with the visitor's cookie and read back a working
- * access token. The monolith deploy is same-origin and needs none of this.
+ * access token. Echoing back a listed origin is a different thing entirely — the list
+ * is the check. The monolith deploy is same-origin and needs none of this.
  */
 export function setCors(res: http.ServerResponse, req?: http.IncomingMessage) {
-  const allowAll = config.webOrigin === '*';
+  const list = allowedOrigins();
+  const allowAll = list.includes('*');
   const origin = req?.headers.origin;
   if (allowAll) {
     res.setHeader('Access-Control-Allow-Origin', '*');
-  } else if (origin && origin === config.webOrigin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
+  } else if (isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin!);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     // The response varies by request origin, so a shared cache must not reuse it.
     res.setHeader('Vary', 'Origin');
   } else {
-    res.setHeader('Access-Control-Allow-Origin', config.webOrigin);
+    // Not on the list. Answer with the first configured origin rather than the
+    // requester's — reflecting an arbitrary origin *with* credentials would let any
+    // page call /api/auth/refresh with the visitor's cookie and read back a token.
+    res.setHeader('Access-Control-Allow-Origin', list[0] ?? '');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Vary', 'Origin');
   }

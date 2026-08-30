@@ -208,3 +208,25 @@ def test_split_deploy_offers_credentials_to_the_named_origin_only(backend_auth_s
         timeout=10,
     )
     assert evil.headers.get("access-control-allow-origin") != "https://evil.example"
+
+
+def test_several_frontends_can_talk_to_one_backend(backend_auth_split):
+    """`WEB_ORIGIN` is a list, because one machine really does serve several at once.
+
+    A dev server, a tunnel a phone reaches, and the monolith are all correct at the
+    same time; a single value silently breaks the two it is not — which is exactly how
+    a working setup turned into a grey "disconnected" dot with no error anywhere.
+
+    The list is still an allowlist: a listed origin is echoed back, an unlisted one
+    never is. Reflecting an arbitrary origin *with* credentials is what would let any
+    page call /api/auth/refresh with the visitor's cookie.
+    """
+    listed = "http://localhost:4321"
+    r = requests.get(f"{backend_auth_split}/api/auth/config", headers={"Origin": listed}, timeout=10)
+    assert r.headers.get("access-control-allow-origin") == listed
+    assert r.headers.get("access-control-allow-credentials") == "true"
+
+    evil = requests.get(
+        f"{backend_auth_split}/api/auth/config", headers={"Origin": "https://evil.example"}, timeout=10
+    )
+    assert evil.headers.get("access-control-allow-origin") != "https://evil.example"

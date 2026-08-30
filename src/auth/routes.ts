@@ -1,5 +1,6 @@
 import http from 'http';
 import { config } from '../config.js';
+import { allowedOrigins, isAllowedOrigin } from '../channels/http.js';
 import { clearCookie, parseCookies, sendJson, setCookie, setCors } from '../channels/http.js';
 import { consentUrl, createPkce, exchangeCode, isAllowed, randomState } from './google.js';
 import { authenticate, isAuthEnabled } from './guard.js';
@@ -45,6 +46,12 @@ function cookieSameSite(): 'Lax' | 'None' {
  * x-forwarded-proto read, and hence AUTH_REDIRECT_URI existing at all. Google compares
  * this byte for byte against the registered value.
  */
+/** This request's own origin, honouring the proxy header a tunnel sets. */
+function originOf(req: http.IncomingMessage): string {
+  const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0] ?? 'http';
+  return `${proto}://${req.headers.host ?? 'localhost'}`;
+}
+
 function redirectUri(req: http.IncomingMessage): string {
   if (config.authRedirectUri) return config.authRedirectUri;
   const proto = (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0] ?? 'http';
@@ -60,9 +67,12 @@ function redirectUri(req: http.IncomingMessage): string {
  * that is the "this port is the API, not the UI" notice, which reads like a failure and
  * isn't one. Two variables for one fact, where one of them can imply the other.
  */
-function appUrl(params?: Record<string, string>): string {
-  const origin = config.webOrigin && config.webOrigin !== '*' ? config.webOrigin : '';
-  const base = config.authSuccessRedirect || origin || '/';
+function appUrl(params?: Record<string, string>, from?: string): string {
+  // `from` is where the sign-in started, when we know it. Falling back to the first
+  // configured origin keeps the old single-value behaviour for the paths that have no
+  // parked state to read (an error before the cookie could be verified).
+  const configured = allowedOrigins().filter((o) => o !== '*')[0] ?? '';
+  const base = from || config.authSuccessRedirect || configured || '/';
   if (!params) return base;
   // A bare origin has no path, so naive concatenation yields `http://host?x=1`. Browsers
   // cope, but the Location header should be the URL the user would have typed.
@@ -110,7 +120,12 @@ export async function handleAuthApi(
   if (pathname === '/api/auth/google/start') {
     const state = randomState();
     const { verifier, challenge } = createPkce();
-    const blob = await signShortLived({ state, verifier }, OAUTH_TTL_SEC);
+    // Park where this sign-in came from. With WEB_ORIGIN now a list, a fixed landing
+    // spot would bounce whoever signed in on one frontend over to a different one —
+    // the phone on a tunnel and the desktop on a dev server are both correct at once,
+    // and only the request knows which is which. Same principle as redirectUri().
+    const from = (isAllowedOrigin(req.headers.origin) ? req.headers.origin : undefined) ?? originOf(req);
+    const blob = await signShortLived({ state, verifier, from }, OAUTH_TTL_SEC);
     setCookie(res, OAUTH_COOKIE, blob, {
       maxAgeSec: OAUTH_TTL_SEC,
       path: '/api/auth',
@@ -134,12 +149,15 @@ export async function handleAuthApi(
     const blob = parseCookies(req)[OAUTH_COOKIE] ?? '';
     const parked = blob ? await verifyShortLived(blob) : null;
     clearCookie(res, OAUTH_COOKIE, '/api/auth');
+    // Where this sign-in started. Absent on a blob that failed to verify, which is
+    // exactly the case that has to fall back to the configured origin.
+    const from = typeof parked?.from === 'string' ? parked.from : undefined;
 
     // A missing or mismatched state is a login this browser never started — the CSRF
     // case the parameter exists for. Expiry lands here too (the blob no longer verifies),
     // which is the same remedy: start again.
     if (!code || !parked || parked.state !== state) {
-      redirect(res, appUrl({ auth_error: 'bad_state' }));
+      redirect(res, appUrl({ auth_error: 'bad_state' }, from));
       return true;
     }
 
@@ -147,7 +165,7 @@ export async function handleAuthApi(
       const user = await exchangeCode({ code, verifier: parked.verifier, redirectUri: redirectUri(req) });
       if (!isAllowed(user.email)) {
         console.warn(`[auth] rejected sign-in for ${user.email} (not in AUTH_ALLOWED_EMAILS)`);
-        redirect(res, appUrl({ auth_error: 'not_allowed' }));
+        redirect(res, appUrl({ auth_error: 'not_allowed' }, from));
         return true;
       }
       const refresh = await issueRefreshToken(user);
@@ -160,10 +178,10 @@ export async function handleAuthApi(
       console.log(`[auth] signed in ${user.email}`);
       // No token in the URL: the browser lands on the app and exchanges the cookie for
       // an access token. A token in a redirect leaks through history and referrers.
-      redirect(res, appUrl());
+      redirect(res, appUrl(undefined, from));
     } catch (e) {
       console.error('[auth] callback failed:', e instanceof Error ? e.message : e);
-      redirect(res, appUrl({ auth_error: 'exchange_failed' }));
+      redirect(res, appUrl({ auth_error: 'exchange_failed' }, from));
     }
     return true;
   }
