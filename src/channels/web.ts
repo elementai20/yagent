@@ -33,7 +33,7 @@ import { act, emitTaskUpdate } from '../tasks/service.js';
 import { awaitsHuman } from '../tasks/flow.js';
 import { resolveOwner } from '../tasks/owner.js';
 import { listUnusableFor } from '../coding-agent/unusable.js';
-import { recordTurn } from '../tasks/turnlog.js';
+import { recordTurn, takeLastText } from '../tasks/turnlog.js';
 import { listLive, isLive, markDone, markLive } from '../tasks/live.js';
 import { deleteSub, listSubs, saveSub } from '../push/store.js';
 import { isPushConfigured, sendToOwner } from '../push/send.js';
@@ -631,6 +631,16 @@ async function handleApi(
         return true;
       }
 
+      // Don't start work while a turn for this task is still finishing. Two reasons:
+      // the drafting turn may still be writing its final text, and — visible in the
+      // phase log from the first full run — its bus listener is still attached, so the
+      // execution turn's iterations and cost smear across both entries. A log that is
+      // only approximately right about which phase spent what is one you stop trusting.
+      if (flowAction === 'approve' && isLive(taskId)) {
+        sendJson(res, 409, { error: '上一個回合還在收尾，等幾秒再核准。' });
+        return true;
+      }
+
       // Same rule the agent's submit_for_review follows: a review gate with nothing
       // behind it wastes the one interaction this design spends a person's attention on.
       if (flowAction === 'complete_manual' && (await store.listResults(taskId, owner)).length === 0) {
@@ -785,9 +795,13 @@ async function failIfStuck(taskId: string, stuckIn: TaskStatus, owner: Owner, wh
   // When a harness reported itself unusable during that turn, its remedy is the most
   // useful thing to put in front of a person, so it leads.
   const unusable = listUnusableFor(`task:${taskId}`);
+  const said = takeLastText(taskId);
   const detail = unusable.length
     ? unusable.map(([harness, u]) => `coding harness「${harness}」不可用（${u.kind}）：${u.remedy}`).join('\n')
-    : `${what}的回合結束了，但沒有交出任何東西。按「看執行過程」可以看到它做了什麼。`;
+    : `${what}的回合結束了，但沒有交出任何東西。` +
+      // Keep what it said. Usually it is a question it should have asked through
+      // ask_user, and throwing it away makes the user re-derive it from the transcript.
+      (said ? `\n\n它最後說的是：\n${said.slice(0, 1200)}` : '按「看執行過程」可以看到它做了什麼。');
   await act(taskId, 'fail', { error: detail }, owner, 'web');
 }
 
@@ -816,7 +830,11 @@ async function startTaskExecution(task: Task, dispatch: MessageHandler | null, o
     (answer ? `## 你問的問題，使用者回答了\n${answer}\n\n` : '') +
     `完成後：每一份交付物用 add_task_result 記錄，全部記錄完再呼叫 submit_for_review。` +
     `不要自己判定驗收通過 —— 那是人的工作。` +
-    `真的卡住、少了只有使用者知道的東西，就呼叫 ask_user 停下來問，不要用猜的往下做。`;
+    `\n\n## 這個回合只有三種合法的結束方式\n` +
+    `1. 呼叫 submit_for_review（成果都記錄完了）\n` +
+    `2. 呼叫 ask_user（少了只有使用者知道的東西）\n` +
+    `3. 明確說「做不出來」並說明卡在哪\n` +
+    `**用純文字問問題不算** —— 那段話不會有人看到，任務會被判定成沒交東西。要問就用 ask_user。`;
   markLive(task.id, 'executing');
   try {
     await recordTurn(task.id, 'executing', owner, () =>
@@ -869,7 +887,10 @@ async function startSpecDrafting(task: Task, dispatch: MessageHandler, owner: Ow
     `spec 要寫清楚做什麼、順序、會碰到什麼、以及你做了哪些假設 —— 假設是審核最常擋下來的地方。` +
     (answer ? `\n## 你問的問題，使用者回答了\n${answer}\n` : '') +
     `送審之後停下來，不要自己往下執行。` +
-    `如果需求真的模稜兩可、猜錯會浪費一整趟執行，就呼叫 ask_user 問清楚再擬 —— 問問題是這個流程認得的結束方式。`;
+    `\n\n## 這個回合只有兩種合法的結束方式\n` +
+    `1. 呼叫 submit_task_spec（架構擬好了）\n` +
+    `2. 呼叫 ask_user（需求模稜兩可，猜錯會浪費一整趟執行）\n` +
+    `**用純文字問問題不算** —— 那段話不會有人看到，任務會被判定成沒交東西。要問就用 ask_user。`;
   markLive(task.id, 'drafting');
   try {
     await recordTurn(task.id, 'drafting', owner, () =>

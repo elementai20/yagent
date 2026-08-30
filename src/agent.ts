@@ -83,6 +83,21 @@ const READONLY_TOOLS = new Set([
   'get_task',
 ]);
 
+/**
+ * eai-erp's todo tools. Not disabled globally — they are how the `yale-agent` role
+ * works its *real* todo list — but hidden from a turn that is executing a yagent task,
+ * where they are only a trap.
+ */
+const ERP_TODO_TOOLS = new Set([
+  'list_todos',
+  'get_todo',
+  'refine_todo',
+  'create_todo',
+  'set_todo_status',
+  'create_outcome',
+  'list_outcomes',
+]);
+
 type Message = OpenAI.Chat.ChatCompletionMessageParam;
 
 async function buildSystemPrompt(
@@ -257,6 +272,12 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
         ? allTools.filter((t) => role.tools!.includes(t.function.name))
         : allTools;
     if (mode === 'advise') tools = tools.filter((t) => READONLY_TOOLS.has(t.function.name));
+    // A turn running one of *this* system's tasks must not see eai-erp's todo tools.
+    // They are a different backlog in a different service, and they look enough like
+    // the task tools that a model reaches for them: measured, an execution turn called
+    // `set_todo_status` with the yagent task id, got `fetch failed` twice, and carried
+    // on having decided the ERP was down. Nothing in that sentence was true.
+    if (/^task:/.test(sessionKey)) tools = tools.filter((t) => !ERP_TODO_TOOLS.has(t.function.name));
     // --- Intake triage: decide how much room this task gets, before spending on it. ---
     // Only for top-level turns, and only when the caller wants one: a delegated
     // subtask was already scoped by whoever delegated it, and a room speaker was

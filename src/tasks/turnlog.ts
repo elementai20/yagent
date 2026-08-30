@@ -18,6 +18,23 @@ import type { Owner } from './types.js';
 
 export type TurnPhase = 'drafting' | 'executing';
 
+/**
+ * The last thing each task turn said, kept until someone reads it.
+ *
+ * A turn that ends in plain text has, by the flow's rules, produced nothing — but the
+ * text is not necessarily worthless. Measured: an execution turn ended by asking which
+ * of two course formats to build, in prose rather than through `ask_user`. The task was
+ * marked failed and the question evaporated. Failing is still right; losing what it
+ * said is not.
+ */
+const lastText = new Map<string, string>();
+
+export function takeLastText(taskId: string): string | undefined {
+  const t = lastText.get(taskId);
+  lastText.delete(taskId);
+  return t;
+}
+
 export async function recordTurn<T>(
   taskId: string,
   phase: TurnPhase,
@@ -31,7 +48,10 @@ export async function recordTurn<T>(
 
   const off = bus.onEvent((ev) => {
     if (ev.sessionKey !== sessionKey) return;
-    if (ev.type === 'turn:end') iterations = ev.iterations;
+    if (ev.type === 'turn:end') {
+      iterations = ev.iterations;
+      if (ev.finalText?.trim()) lastText.set(taskId, ev.finalText.trim());
+    }
     // Tool failures are returned as strings, not thrown — see ToolRegistry.run.
     if (ev.type === 'tool:result' && ev.result.startsWith('Error:')) toolErrors++;
     if (ev.type === 'cost:update') costUSD += ev.entry.costUSD ?? 0;
