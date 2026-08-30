@@ -63,8 +63,16 @@ export interface KeyAccount {
 export interface Budget {
   id: string;
   /** What the limit applies to. */
-  scope: 'global' | 'provider' | 'key' | 'role';
-  /** The value to match (provider name / keyId / roleId). Ignored for global. */
+  scope: 'global' | 'provider' | 'key' | 'role' | 'user';
+  /**
+   * The value to match (provider name / keyId / roleId / `Owner.sub`). Ignored for global.
+   *
+   * `user` is what makes a shared key survive a second person: every other scope is a
+   * single pool they both draw from, so one of them can spend the whole month's cap on
+   * day two and the other never gets a turn. It matches `ownerSub`, so a budget written
+   * before attribution existed governs nothing rather than everything — entries with no
+   * owner match no `user` budget.
+   */
   match?: string;
   /** Money cap. Omit when the account isn't billed per token (see `limitTokens`). */
   limitUSD?: number;

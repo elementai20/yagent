@@ -82,7 +82,7 @@ export const dispatchCodingTool: Tool = {
     const known = knownUnusable(ctx.sessionKey, codingAgent.name);
     if (known) return describeUnusable(codingAgent.name, known);
 
-    const blocked = await budgetGate({ provider, keyId, roleId: ctx.roleId });
+    const blocked = await budgetGate({ provider, keyId, roleId: ctx.roleId, ownerSub: (ctx.owner ?? SOLO_OWNER).sub });
     if (blocked.length > 0) {
       const b = blocked[0];
       return `[budget] Coding-agent dispatch blocked: over the ${describeBudget(b)}. Raise it in billing.json.`;

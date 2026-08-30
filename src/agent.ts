@@ -374,7 +374,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
     try {
       // Budget enforcement: if a governing cap is already exceeded, pause
       // this role's turn before spending anything.
-      const blocked = await budgetGate({ provider, keyId, roleId: role.id });
+      const blocked = await budgetGate({ provider, keyId, roleId: role.id, ownerSub: owner.sub });
       if (blocked.length > 0) {
         const b = blocked[0];
         finalText = `[budget] Over the ${describeBudget(b)}. Pausing — raise the limit in billing.json to continue.`;
@@ -409,7 +409,7 @@ export async function runTurn(registry: ToolRegistry, opts: RunTurnOptions): Pro
           // on the *next* message — and a `hard` task now gets twice the iterations, which
           // is exactly the shape that does it. Breaking here is safe: every tool_call
           // issued so far already has its matching tool message.
-          const nowOver = await budgetGate({ provider, keyId, roleId: role.id });
+          const nowOver = await budgetGate({ provider, keyId, roleId: role.id, ownerSub: owner.sub });
           if (nowOver.length > 0) {
             const b = nowOver[0];
             finalText =

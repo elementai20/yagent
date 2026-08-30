@@ -270,11 +270,20 @@ async function handleApi(
   }
 
   if (pathname === '/api/usage') {
-    const entries = await readUsage();
+    // **The ledger stays one file; the *view* splits.** Splitting the file would break
+    // every budget, because `budgetGate` sums the whole thing — a per-owner ledger means
+    // a global cap that two people can each spend in full.
+    //
+    // So: itemised spend is filtered to the caller (their sessions, their models, their
+    // money), while `budgets` stays global on purpose. A shared cap is a constraint you
+    // are subject to, and hiding it makes 「預算已用盡」 arrive with no explanation
+    // anywhere on the page. Entries with no `ownerSub` predate attribution and belong to
+    // nobody's view rather than to whoever asks first.
+    const mine = (await readUsage()).filter((e) => e.ownerSub === owner.sub);
     const { keys, budgets } = await loadBilling();
     sendJson(res, 200, {
-      summary: summarize(entries),
-      recent: entries.slice(-100).reverse(),
+      summary: summarize(mine),
+      recent: mine.slice(-100).reverse(),
       keys,
       budgets: await evaluateBudgets(budgets),
     });
@@ -333,7 +342,8 @@ async function handleApi(
 
   // Monitor: the threads_trend call log (files-as-truth in .monitor/threads.jsonl).
   if (pathname === '/api/monitor/threads') {
-    sendJson(res, 200, { entries: await readThreadsLog(200), todayCount: await countToday() });
+    // The list is yours; the count is the shared token's — see threadsLog.ts.
+    sendJson(res, 200, { entries: await readThreadsLog(200, owner), todayCount: await countToday() });
     return true;
   }
 
@@ -342,7 +352,7 @@ async function handleApi(
   //   POST /api/geo       → run a diagnosis { company?, aliases?, vertical?, market? } → the finished report
   //   GET  /api/geo/:id   → one report
   if (pathname === '/api/geo' && req.method === 'GET') {
-    sendJson(res, 200, { reports: await listReports() });
+    sendJson(res, 200, { reports: await listReports(owner) });
     return true;
   }
   if (pathname === '/api/geo' && req.method === 'POST') {
@@ -355,7 +365,7 @@ async function handleApi(
         market?: string;
       };
       // Blocks until the batch finishes (tens of seconds); v1 accepts a sync POST.
-      const report = await runGeoDiagnosis(opts);
+      const report = await runGeoDiagnosis(opts, owner);
       sendJson(res, 200, { report });
     } catch (err) {
       const status = err instanceof GeoBudgetError ? 402 : 500;
@@ -365,7 +375,7 @@ async function handleApi(
   }
   const geoMatch = pathname.match(/^\/api\/geo\/([^/]+)$/);
   if (geoMatch && req.method === 'GET') {
-    const report = await loadReport(decodeURIComponent(geoMatch[1]));
+    const report = await loadReport(decodeURIComponent(geoMatch[1]), owner);
     if (report) sendJson(res, 200, { report });
     else sendJson(res, 404, { error: `unknown report "${geoMatch[1]}"` });
     return true;

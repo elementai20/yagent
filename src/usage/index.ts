@@ -10,8 +10,8 @@ export { readUsage, summarize } from './ledger.js';
 
 const DAY_MS = 86_400_000;
 
-/** Does a budget govern spend with this provider/key/role? */
-function appliesTo(b: Budget, e: { provider: string; keyId: string; roleId?: string }): boolean {
+/** Does a budget govern spend with this provider/key/role/user? */
+function appliesTo(b: Budget, e: { provider: string; keyId: string; roleId?: string; ownerSub?: string }): boolean {
   switch (b.scope) {
     case 'global':
       return true;
@@ -21,6 +21,10 @@ function appliesTo(b: Budget, e: { provider: string; keyId: string; roleId?: str
       return b.match === e.keyId;
     case 'role':
       return b.match === e.roleId;
+    case 'user':
+      // Strict equality, so an entry with no owner (written before attribution) matches
+      // no per-user budget — it is unattributable, not everyone's.
+      return b.match !== undefined && b.match === e.ownerSub;
     default:
       return false;
   }
@@ -62,7 +66,12 @@ export async function evaluateBudgets(budgets: Budget[]): Promise<BudgetStatus[]
  * Pre-call enforcement: returns the exceeded budgets that would govern an
  * upcoming spend. Empty = clear to proceed.
  */
-export async function budgetGate(e: { provider: string; keyId: string; roleId?: string }): Promise<BudgetStatus[]> {
+export async function budgetGate(e: {
+  provider: string;
+  keyId: string;
+  roleId?: string;
+  ownerSub?: string;
+}): Promise<BudgetStatus[]> {
   const { budgets } = await loadBilling();
   const statuses = await evaluateBudgets(budgets);
   return statuses.filter((s) => s.exceeded && appliesTo(s.budget, e));

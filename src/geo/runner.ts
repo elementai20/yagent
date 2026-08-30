@@ -8,6 +8,7 @@ import { loadEngines, probe } from './engines.js';
 import { judge } from './judge.js';
 import { synthesize } from './synth.js';
 import { saveReport } from './store.js';
+import { SOLO_OWNER, type Owner } from '../owner.js';
 import { GEO_PROVIDER } from './meter.js';
 import type {
   GeoEngineResult,
@@ -114,8 +115,8 @@ function aggregate(results: GeoQuestionResult[]): Omit<GeoSummary, 'gaps' | 'one
  * ground-truth profile, aggregated + synthesized into a deliverable report.
  * A job (not a chat role) — invoked from the REST route or the dogfood script.
  */
-export async function runGeoDiagnosis(opts: RunGeoOptions = {}): Promise<GeoReport> {
-  const blocked = await budgetGate({ provider: GEO_PROVIDER, keyId: GEO_PROVIDER });
+export async function runGeoDiagnosis(opts: RunGeoOptions = {}, owner: Owner = SOLO_OWNER): Promise<GeoReport> {
+  const blocked = await budgetGate({ provider: GEO_PROVIDER, keyId: GEO_PROVIDER, ownerSub: owner.sub });
   if (blocked.length > 0) {
     const b = blocked[0];
     throw new GeoBudgetError(
@@ -152,7 +153,7 @@ export async function runGeoDiagnosis(opts: RunGeoOptions = {}): Promise<GeoRepo
       summary: { ...base, gaps: synth.gaps, oneLineAction: synth.oneLineAction },
       costUSD,
     };
-    await saveReport(report);
+    await saveReport(report, owner);
     return report;
   });
 }

@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../config.js';
 import { appendThreadsLog, countToday } from '../monitor/threadsLog.js';
+import { SOLO_OWNER } from '../owner.js';
 import { getThreadsSource } from '../threads/index.js';
 import { mineHotTopics } from '../threads/mine.js';
 import type { NormalizedPost, SearchResult, ThreadsSource } from '../threads/index.js';
@@ -114,6 +115,7 @@ export const threadsHotTool: Tool = {
 
     const log = async (seed: string, srcName: string, r: SearchResult): Promise<void> => {
       await appendThreadsLog({
+        ownerSub: (ctx.owner ?? SOLO_OWNER).sub,
         ts: Date.now(),
         keyword: `hot:${seed}`,
         sort: 'recent',

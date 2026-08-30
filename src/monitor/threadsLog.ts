@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { config } from '../config.js';
+import type { Owner } from '../owner.js';
 
 /**
  * Monitor log for the threads_trend tool (files-as-truth, like sessions/usage).
@@ -29,21 +30,39 @@ export interface ThreadsLogEntry {
   error?: string;
   /** Short preview of the returned data (top posts) for the log UI. */
   preview?: string;
+  /** Who made the call. Absent on entries written before ownership was recorded. */
+  ownerSub?: string;
 }
 
-const LOG_DIR = path.join(config.workspaceDir, '.monitor');
-const LOG_FILE = path.join(LOG_DIR, 'threads.jsonl');
+/**
+ * **One shared file, filtered on read** — the same split the usage ledger makes, for
+ * the same reason.
+ *
+ * The itemised calls are private (your search keywords say what you are working on).
+ * But `countToday()` answers "how much of today's EnsembleData quota is gone", and that
+ * quota belongs to **the token**, not to a person: a per-owner count would tell the
+ * second user they have 0 calls today while the shared allowance is already spent, and
+ * then the failure arrives with no explanation anywhere.
+ *
+ * Read through a function rather than a module-level const: the const captured
+ * `config.workspaceDir` at import time, which is the shape the design doc named as the
+ * easiest thing to get wrong and the hardest to notice in a test.
+ */
+function logFile(): string {
+  return path.join(config.workspaceDir, '.monitor', 'threads.jsonl');
+}
 
 export async function appendThreadsLog(entry: ThreadsLogEntry): Promise<void> {
-  await fs.mkdir(LOG_DIR, { recursive: true });
-  await fs.appendFile(LOG_FILE, JSON.stringify(entry) + '\n', 'utf8');
+  const file = logFile();
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.appendFile(file, JSON.stringify(entry) + '\n', 'utf8');
 }
 
-/** Read the log newest-first, capped at `limit` entries. */
-export async function readThreadsLog(limit = 200): Promise<ThreadsLogEntry[]> {
+/** Read one owner's calls, newest-first, capped at `limit` entries. */
+export async function readThreadsLog(limit = 200, owner?: Owner): Promise<ThreadsLogEntry[]> {
   let raw: string;
   try {
-    raw = await fs.readFile(LOG_FILE, 'utf8');
+    raw = await fs.readFile(logFile(), 'utf8');
   } catch {
     return [];
   }
@@ -57,11 +76,21 @@ export async function readThreadsLog(limit = 200): Promise<ThreadsLogEntry[]> {
         return null;
       }
     })
-    .filter((e): e is ThreadsLogEntry => e != null);
+    .filter((e): e is ThreadsLogEntry => e != null)
+    // `owner` omitted = every entry, which is what `countToday` wants. Entries written
+    // before ownership was recorded have no `ownerSub` and therefore belong to nobody's
+    // filtered view — better than showing them to whoever asks first.
+    .filter((e) => !owner || e.ownerSub === owner.sub);
   return entries.reverse().slice(0, limit);
 }
 
-/** How many calls were made so far today (local date), for the "第 N 次" counter. */
+/**
+ * How many calls were made so far today (local date), for the "第 N 次" counter.
+ *
+ * Deliberately **not** per owner: this is the shared token's daily allowance, and the
+ * free tier counts units across everyone using that key. A per-person count would tell
+ * the second user they are on call 1 of the day while the quota is already gone.
+ */
 export async function countToday(): Promise<number> {
   const entries = await readThreadsLog(1000);
   const today = new Date().toDateString();

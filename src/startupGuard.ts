@@ -4,19 +4,22 @@ import { config } from './config.js';
  * Refuse to start with a second person on the allowlist while the agent can still
  * reach the *host*.
  *
- * Data isolation is done (per-owner sessions/memory/context/rooms/tasks, a filtered
- * event fan-out, per-owner abort). **Execution isolation is not** — that is 期 2 of
- * `stored_design_multi_user.md`, the per-user workspace root. Until it lands, every
- * turn still runs with one shared `workspaceDir`, one machine, one set of credentials.
- * So a second person's agent would:
+ * Data isolation is done, and so is the workspace: sessions, memory, context, rooms,
+ * tasks and the **tool workspace** are all per owner, the event fan-out is filtered,
+ * and the shell sandbox is keyed by owner. What remains are the three capabilities
+ * that reach *past* a workspace entirely:
  *
- * - run arbitrary commands on this machine as you (`shell` on the `host` backend),
- * - read every repository under `PROJECTS_ROOT`,
- * - spawn `claude` / `codex` / `pi` on your subscription, in a directory it chooses,
- * - and read and overwrite files another person's agent wrote in the shared workspace.
+ * - `shell` on the `host` backend runs unsandboxed. Its cwd is now the caller's own
+ *   directory, which is not the point: `cd /` still works, so it is arbitrary code
+ *   execution on this machine as you. (`docker` and `e2b` are fine — the container is
+ *   keyed by owner and only that owner's workspace is mounted, which is why they pass.)
+ * - `PROJECTS_ROOT` is the machine's disk. It cannot be made per-person, because it
+ *   isn't per-person data.
+ * - `dispatch_coding_task` spawns `claude` / `codex` / `pi` on this machine, on your
+ *   subscription, in a directory the model picks.
  *
- * None of that is fixed by an ownership check, because none of it goes through the
- * stores that have owners.
+ * None of that is fixed by an ownership check or by a per-owner directory, because
+ * none of it goes through either.
  *
  * ## Why a hard refusal and not a warning
  *
@@ -53,7 +56,7 @@ export function hostReachingCapabilities(): HostCapability[] {
   if (config.allowShell && config.shellBackend === 'host') {
     found.push({
       what: 'ALLOW_SHELL=true 且 SHELL_BACKEND=host',
-      risk: '對方的 agent 可以用你的身分在這台機器上跑任意指令',
+      risk: '對方的 agent 可以用你的身分在這台機器上跑任意指令（cwd 已經是他自己的目錄，但 host 後端沒有沙箱，`cd /` 照樣能跑）',
       fix: 'SHELL_BACKEND=docker（或 e2b），或 ALLOW_SHELL=false',
     });
   }
@@ -91,10 +94,11 @@ export function assertSafeForMultipleUsers(): void {
   throw new Error(
     `[guard] 拒絕啟動：AUTH_ALLOWED_EMAILS 有 ${config.authAllowedEmails.length} 個人，` +
       `但下面這些能力還通到這台機器本身：\n\n${lines.join('\n\n')}\n\n` +
-      `資料隔離已經做好了（sessions / memory / context / rooms / tasks 都按人分目錄，` +
-      `WS 只送給該送的人）。**執行隔離還沒有** —— 那是 stored_design_multi_user.md 的期 2，` +
-      `每人一個 workspace root。在那之前，上面每一項都不是「檢查一下擁有者」能擋的，` +
-      `因為它們根本不經過有擁有者的那些 store。\n` +
-      `要嘛把它們關掉、要嘛先做完期 2，再把第二個人加進白名單。`,
+      `資料隔離與工作區隔離都做好了（sessions / memory / context / rooms / tasks / ` +
+      `**檔案** 全部按人分目錄，WS 只送給該送的人，shell 沙箱按 owner 分）。\n` +
+      `剩下的是**繞過工作區**的那幾項 —— 它們不是「檢查一下擁有者」或「換一個目錄」` +
+      `擋得住的，因為它們根本不經過那兩者。把它們關掉，第二個人就可以進來（能做的事會` +
+      `少一些）；要讓他也能用，得先有真正的沙箱（SHELL_BACKEND=docker 已經可以）` +
+      `或每人自己帶憑證。`,
   );
 }

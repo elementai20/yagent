@@ -1,0 +1,7 @@
+{
+  "keys": [{ "id": "openai", "label": "test", "env": "OPENAI_API_KEY" }],
+  "budgets": [
+    { "id": "a-cap", "scope": "user", "match": "user-a", "limitTokens": 100, "periodDays": 30 }
+  ],
+  "pricing": { "test/model-a": { "inputPer1M": 1000, "outputPer1M": 1000 } }
+}

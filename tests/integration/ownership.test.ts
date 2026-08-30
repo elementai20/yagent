@@ -243,3 +243,43 @@ describe('tool workspace (期 2)', () => {
     );
   });
 });
+
+describe('per-user budget (期 3b)', () => {
+  beforeEach(async () => {
+    fakeLlm().reset();
+    await clearWorkspace();
+  });
+  afterEach(async () => {
+    await clearWorkspace();
+  });
+
+  it('stops the spender without stopping the other person', async () => {
+    // The point of the `user` scope: every other scope is one pool two people draw
+    // from, so one can spend the whole month's cap on day two and the other never gets
+    // a turn. Same key, same model — only the owner differs.
+    const { runTurn, ToolRegistry } = await loadStack({
+      BILLING_FILE: new URL('../fixtures/billing-per-user.json', import.meta.url).pathname,
+    });
+    const registry = new ToolRegistry();
+    for (let i = 0; i < 4; i++) fakeLlm().enqueue({ text: 'ok' });
+
+    // user-a burns through their own cap.
+    await runTurn(registry, { sessionKey: 'b-a1', text: 'x', channelName: 'web', owner: { sub: 'user-a' } });
+    const blocked = await runTurn(registry, {
+      sessionKey: 'b-a2',
+      text: 'x',
+      channelName: 'web',
+      owner: { sub: 'user-a' },
+    });
+    expect(blocked).toMatch(/預算|budget/i);
+
+    // user-b is untouched — their pool is their own.
+    const stillFine = await runTurn(registry, {
+      sessionKey: 'b-b1',
+      text: 'x',
+      channelName: 'web',
+      owner: { sub: 'user-b' },
+    });
+    expect(stillFine).toBe('ok');
+  });
+});

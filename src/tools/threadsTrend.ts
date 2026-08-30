@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { appendThreadsLog, countToday } from '../monitor/threadsLog.js';
+import { SOLO_OWNER } from '../owner.js';
 import { getThreadsSource } from '../threads/index.js';
 import type { SearchResult } from '../threads/index.js';
 import type { Tool, ToolContext } from './types.js';
@@ -49,6 +50,7 @@ export const threadsTrendTool: Tool = {
     const log = async (sourceName: string, r: SearchResult): Promise<number> => {
       const posts = r.posts.slice(0, 3);
       await appendThreadsLog({
+        ownerSub: (ctx.owner ?? SOLO_OWNER).sub,
         ts: Date.now(),
         keyword,
         sort,
